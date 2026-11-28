@@ -36,7 +36,7 @@ class TestScrollVerification:
         before = _make_screenshot_result(np.full((100, 100, 3), 128, dtype=np.uint8))
         after = _make_screenshot_result(np.full((100, 100, 3), 200, dtype=np.uint8))
 
-        with patch("openowl.tools.input_tools.pyautogui"), \
+        with patch("openowl.tools.input_tools.get_pointer_backend"), \
              patch("openowl.tools.target_window.ensure_focus"), \
              patch("openowl.tools.screenshot.capture_screenshot", side_effect=[before, after]):
             from openowl.tools.input_tools import do_scroll
@@ -50,7 +50,7 @@ class TestScrollVerification:
         """When screen doesn't change, scroll_detected=False with warning."""
         same = _make_screenshot_result(np.full((100, 100, 3), 128, dtype=np.uint8))
 
-        with patch("openowl.tools.input_tools.pyautogui"), \
+        with patch("openowl.tools.input_tools.get_pointer_backend"), \
              patch("openowl.tools.target_window.ensure_focus"), \
              patch("openowl.tools.screenshot.capture_screenshot", return_value=same):
             from openowl.tools.input_tools import do_scroll
@@ -69,7 +69,7 @@ class TestClickVisualChange:
         before = _make_screenshot_result(np.full((400, 400, 3), 128, dtype=np.uint8))
         after = _make_screenshot_result(np.full((400, 400, 3), 200, dtype=np.uint8))
 
-        with patch("openowl.tools.input_tools.pyautogui"), \
+        with patch("openowl.tools.input_tools.get_pointer_backend"), \
              patch("openowl.tools.target_window.ensure_focus"), \
              patch("openowl.tools.screenshot.capture_screenshot", side_effect=[before, after]), \
              patch("openowl.tools.windows.get_foreground_title", return_value="MyApp"):
@@ -83,7 +83,7 @@ class TestClickVisualChange:
         """When screen doesn't change around click point, visual_change=False."""
         same = _make_screenshot_result(np.full((400, 400, 3), 128, dtype=np.uint8))
 
-        with patch("openowl.tools.input_tools.pyautogui"), \
+        with patch("openowl.tools.input_tools.get_pointer_backend"), \
              patch("openowl.tools.target_window.ensure_focus"), \
              patch("openowl.tools.screenshot.capture_screenshot", return_value=same), \
              patch("openowl.tools.windows.get_foreground_title", return_value="MyApp"):
@@ -98,7 +98,7 @@ class TestClickVisualChange:
         before = _make_screenshot_result(np.full((400, 400, 3), 128, dtype=np.uint8))
         after = _make_screenshot_result(np.full((400, 400, 3), 200, dtype=np.uint8))
 
-        with patch("openowl.tools.input_tools.pyautogui"), \
+        with patch("openowl.tools.input_tools.get_pointer_backend"), \
              patch("openowl.tools.target_window.ensure_focus"), \
              patch("openowl.tools.screenshot.capture_screenshot", side_effect=[before, after]), \
              patch("openowl.tools.windows.get_foreground_title", side_effect=["Page A", "Page B"]):

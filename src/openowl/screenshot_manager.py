@@ -20,7 +20,6 @@ class ScreenshotManager:
         self._max_screenshots = max_screenshots
         self._seq = 0
         self._lock = threading.Lock()
-        os.makedirs(directory, exist_ok=True)
 
     # ------------------------------------------------------------------
     # Public API
@@ -34,6 +33,7 @@ class ScreenshotManager:
         Returns the absolute path to the saved file.
         """
         with self._lock:
+            os.makedirs(self._directory, exist_ok=True)
             timestamp_ms = int(time.time() * 1000)
             self._seq += 1
             filename = f"owl_{timestamp_ms}_{self._seq}.png"
@@ -51,7 +51,11 @@ class ScreenshotManager:
         Each entry is a dict with keys: ``path``, ``name``, ``created``, ``size``.
         """
         entries: List[Dict] = []
-        for name in os.listdir(self._directory):
+        try:
+            names = os.listdir(self._directory)
+        except FileNotFoundError:
+            return entries
+        for name in names:
             if not name.endswith(".png"):
                 continue
             full = os.path.join(self._directory, name)

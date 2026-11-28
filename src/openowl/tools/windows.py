@@ -52,13 +52,20 @@ def validate_window_action(action: str) -> str:
 def get_foreground_title() -> str:
     """Return the title of the current foreground window.
 
-    Returns an empty string on non-Windows platforms or on failure.
+    Returns an empty string if the session cannot report an active window.
     """
     if get_platform() == "darwin":
         from openowl.owl_platform import get_foreground_title as _darwin_title
         return _darwin_title()
-    if get_platform() != "windows":
-        return ""
+    if get_platform() == "linux":
+        try:
+            completed = subprocess.run(
+                ["xdotool", "getactivewindow", "getwindowname"],
+                capture_output=True, text=True, timeout=1, check=True,
+            )
+            return completed.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
     import ctypes
     hwnd = ctypes.windll.user32.GetForegroundWindow()
     length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
@@ -561,7 +568,8 @@ def do_launch_app(path: str, args: Optional[str] = None) -> dict:
             cmd = [path]
             if args:
                 cmd.extend(shlex.split(args))
-        proc = subprocess.Popen(cmd)
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
         return {"success": True, "pid": proc.pid}
     except (FileNotFoundError, OSError) as exc:
         return {"success": False, "error": str(exc)}

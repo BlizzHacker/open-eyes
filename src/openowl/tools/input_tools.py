@@ -5,16 +5,28 @@ to Win32 console APIs for console windows. Registers MCP tools on a
 Server instance.
 """
 
+import os
 import sys
+from functools import lru_cache
 from typing import List, Optional
-
-import pyautogui
 
 from openowl.tools.window_classify import get_foreground_type, classify_window
 from openowl.tools.session_context import ActionRecord
 
-pyautogui.FAILSAFE = False  # disabled — virtual desktop isolation is the safety net
-pyautogui.PAUSE = 0.05      # tightened — we have our own safety layer
+@lru_cache(maxsize=1)
+def get_pointer_backend():
+    """Load the display connection only when an input tool needs it."""
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        raise RuntimeError("Pointer and keyboard input require an X11 display on Linux.")
+    try:
+        import pyautogui
+    except (ImportError, OSError, KeyError, SystemExit) as exc:
+        raise RuntimeError(f"Desktop input is unavailable: {exc}") from exc
+
+    pyautogui.FAILSAFE = False  # Preserve the existing desktop guard policy.
+    pyautogui.PAUSE = 0.05
+    return pyautogui
+
 
 # Win32-only: ctypes for console API (WriteConsoleInputW, AttachConsole, etc.)
 # ctypes.wintypes may not be available on all non-Windows platforms, and
@@ -302,9 +314,9 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
         "w": 400,
         "h": 400,
     }
-    before = capture_screenshot(region=region)
+    before = capture_screenshot(region=region, persist=False)
 
-    pyautogui.click(x=x, y=y, button=button, clicks=clicks)
+    get_pointer_backend().click(x=x, y=y, button=button, clicks=clicks)
 
     time.sleep(0.5)
 
@@ -315,7 +327,7 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     post_title = get_foreground_title()
 
     # Capture same region after click
-    after = capture_screenshot(region=region)
+    after = capture_screenshot(region=region, persist=False)
     pixel_diff = compare_screenshots(before["image"], after["image"])
 
     result = {
@@ -371,7 +383,7 @@ def do_type_text(text: str, interval: float = 0.02) -> dict:
     if fg["type"] == "console":
         result = _send_text_to_console(fg["pid"], text, hwnd=fg["hwnd"])
         return {"action": "type_text", "text": text, "interval": interval, "method": result.get("method", "console")}
-    pyautogui.write(text, interval=interval)
+    get_pointer_backend().write(text, interval=interval)
     # Record in session context + workflow
     try:
         from openowl.tools.session_context import get_session
@@ -398,7 +410,7 @@ def do_send_keys(keys: str) -> dict:
         if len(parts) == 1 and parts[0] in _VK_MAP:
             _send_keys_to_console(fg["pid"], keys, hwnd=fg["hwnd"])
             return {"action": "send_keys", "keys": keys, "method": "console"}
-    # macOS: use AppleScript for key combos — pyautogui.hotkey() is unreliable
+    # macOS: use AppleScript for key combos — PyAutoGUI hotkeys are unreliable
     # with modifier keys on macOS (sends raw CGEvents that get misinterpreted).
     if sys.platform == "darwin":
         result = _send_keys_applescript(keys)
@@ -407,9 +419,9 @@ def do_send_keys(keys: str) -> dict:
     # Fall through to pyautogui for single keys or non-macOS
     parts = parse_hotkey(keys)
     if len(parts) == 1:
-        pyautogui.press(parts[0])
+        get_pointer_backend().press(parts[0])
     else:
-        pyautogui.hotkey(*parts)
+        get_pointer_backend().hotkey(*parts)
     # Record in session context + workflow
     try:
         from openowl.tools.session_context import get_session
@@ -455,29 +467,29 @@ def do_scroll(
         x = round(x * scale)
         y = round(y * scale)
 
-    pyautogui.moveTo(x, y)
+    get_pointer_backend().moveTo(x, y)
 
     # Capture before scroll
-    before = capture_screenshot()
+    before = capture_screenshot(persist=False)
 
     use_keyboard = False
     if amount is not None:
         # Explicit wheel clicks requested — use mouse wheel
         if direction == "up":
-            pyautogui.scroll(amount)
+            get_pointer_backend().scroll(amount)
         elif direction == "down":
-            pyautogui.scroll(-amount)
+            get_pointer_backend().scroll(-amount)
         elif direction == "left":
-            pyautogui.hscroll(-amount)
+            get_pointer_backend().hscroll(-amount)
         elif direction == "right":
-            pyautogui.hscroll(amount)
+            get_pointer_backend().hscroll(amount)
     elif direction in ("left", "right"):
         # Horizontal scroll — no keyboard equivalent, use wheel
         wheel_amount = 50 if pages is None else max(1, int(50 * (pages or 1)))
         if direction == "left":
-            pyautogui.hscroll(-wheel_amount)
+            get_pointer_backend().hscroll(-wheel_amount)
         else:
-            pyautogui.hscroll(wheel_amount)
+            get_pointer_backend().hscroll(wheel_amount)
     else:
         # Vertical page-based scroll — use PageDown/PageUp (DPI-independent)
         use_keyboard = True
@@ -488,7 +500,7 @@ def do_scroll(
         remainder = pages - full_pages
         # Press PageDown/PageUp for each full page
         for _ in range(full_pages):
-            pyautogui.press(key)
+            get_pointer_backend().press(key)
             time.sleep(0.05)
         # For fractional pages (e.g. 0.5), use arrow key presses as approximation
         if remainder > 0:
@@ -496,12 +508,12 @@ def do_scroll(
             # ~30 arrow presses ≈ 1 page, scale by remainder
             arrow_presses = max(1, int(30 * remainder))
             for _ in range(arrow_presses):
-                pyautogui.press(arrow)
+                get_pointer_backend().press(arrow)
 
     time.sleep(0.3)
 
     # Capture after scroll
-    after = capture_screenshot()
+    after = capture_screenshot(persist=False)
     pixel_diff = compare_screenshots(before["image"], after["image"])
 
     result = {
@@ -567,10 +579,10 @@ def do_drag(
             to_x = round(to_x * scale)
             to_y = round(to_y * scale)
 
-    pyautogui.moveTo(from_x, from_y)
+    get_pointer_backend().moveTo(from_x, from_y)
     dx = to_x - from_x
     dy = to_y - from_y
-    pyautogui.drag(dx, dy, duration=duration)
+    get_pointer_backend().drag(dx, dy, duration=duration)
     return {
         "action": "drag",
         "from_x": from_x,
@@ -593,7 +605,7 @@ def do_hover(x: int, y: int) -> dict:
         x = round(x * scale)
         y = round(y * scale)
 
-    pyautogui.moveTo(x, y)
+    get_pointer_backend().moveTo(x, y)
     return {
         "action": "hover",
         "x": x,
@@ -623,9 +635,9 @@ def do_paste_text(text: str) -> dict:
     time.sleep(0.05)
 
     if sys.platform == "darwin":
-        pyautogui.hotkey("command", "v")
+        get_pointer_backend().hotkey("command", "v")
     else:
-        pyautogui.hotkey("ctrl", "v")
+        get_pointer_backend().hotkey("ctrl", "v")
 
     time.sleep(0.2)
 
@@ -660,7 +672,7 @@ def do_paste_text(text: str) -> dict:
 
 def do_get_mouse_position() -> dict:
     """Return the current mouse cursor coordinates."""
-    x, y = pyautogui.position()
+    x, y = get_pointer_backend().position()
     return {"x": x, "y": y}
 
 

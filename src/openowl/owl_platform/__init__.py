@@ -5,9 +5,9 @@ if sys.platform == "win32":
     from .win32_backend import *  # noqa: F401,F403
 elif sys.platform == "darwin":
     from .darwin_backend import *  # noqa: F401,F403
-else:
+elif not sys.platform.startswith("linux"):
     raise RuntimeError(
         f"openowl does not support platform '{sys.platform}'. "
-        f"Supported: win32, darwin."
+        f"Supported: win32, darwin, linux."
     )
 

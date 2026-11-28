@@ -12,6 +12,7 @@ and records any new windows as events.  Events are classified as 'toast',
 
 import base64
 import io
+import math
 import threading
 import time
 from typing import Optional
@@ -85,7 +86,7 @@ class _WatcherState:
 _state = _WatcherState()
 
 # Cap on stored events to avoid unbounded memory growth
-_MAX_EVENTS = 1000
+_MAX_EVENTS = 100
 
 # Minimum window size to report (filters out invisible/tiny system windows)
 _MIN_WINDOW_SIZE = 50
@@ -95,14 +96,23 @@ _MIN_WINDOW_SIZE = 50
 # Background thread
 # ------------------------------------------------------------------
 
-def _watcher_loop():
-    """Background polling loop.  Runs until stop_event is set."""
-    while not _state.stop_event.is_set():
+def _watcher_loop(deadline: float):
+    """Poll during the caller's bounded observation window."""
+    try:
+        _poll_windows(deadline)
+    finally:
+        with _state.lock:
+            _state.running = False
+            _state.thread = None
+
+
+def _poll_windows(deadline: float):
+    while not _state.stop_event.is_set() and time.monotonic() < deadline:
         try:
             current_windows = do_list_windows()
         except Exception:
             # Window enumeration failed — skip this cycle
-            _state.stop_event.wait(_state.poll_interval)
+            _state.stop_event.wait(max(0, min(_state.poll_interval, deadline - time.monotonic())))
             continue
 
         current_titles = set()
@@ -175,67 +185,59 @@ def _watcher_loop():
         # Update baseline to include new windows (so they aren't re-reported)
         _state.baseline_titles = current_titles
 
-        _state.stop_event.wait(_state.poll_interval)
+        _state.stop_event.wait(max(0, min(_state.poll_interval, deadline - time.monotonic())))
 
 
 # ------------------------------------------------------------------
 # Public API
 # ------------------------------------------------------------------
 
-def do_start_watcher(poll_interval: float = 1.0, capture_snippets: bool = True) -> dict:
-    """Start the background watcher thread.
+def do_start_watcher(
+    poll_interval: float = 1.0, capture_snippets: bool = True, duration: float = 120.0,
+) -> dict:
+    """Start a time-limited background watcher."""
+    if not math.isfinite(duration) or not 0 < duration <= 3600:
+        return {"error": "Watcher duration must be between 0 and 3600 seconds."}
+    if not math.isfinite(poll_interval):
+        return {"error": "Watcher poll interval must be finite."}
 
-    Returns
-    -------
-    dict
-        ``{"started": True, "baseline_count": int}`` on success,
-        ``{"error": str}`` if already running.
-    """
-    if _state.running:
-        return {"error": "Watcher is already running. Stop it first."}
+    with _state.lock:
+        if _state.running:
+            return {"error": "Watcher is already running. Stop it first."}
+        _state.reset()
+        _state.poll_interval = max(0.2, poll_interval)
+        _state.capture_snippets = capture_snippets
+        try:
+            for window in do_list_windows():
+                title = window.get("title", "")
+                if title and min(window.get("width", 0), window.get("height", 0)) >= _MIN_WINDOW_SIZE:
+                    _state.baseline_titles.add(title)
+        except Exception:
+            pass
 
-    _state.reset()
-    _state.poll_interval = max(0.2, poll_interval)
-    _state.capture_snippets = capture_snippets
-
-    # Snapshot current windows as baseline
-    try:
-        windows = do_list_windows()
-        for w in windows:
-            title = w.get("title", "")
-            if title and w.get("width", 0) >= _MIN_WINDOW_SIZE and w.get("height", 0) >= _MIN_WINDOW_SIZE:
-                _state.baseline_titles.add(title)
-    except Exception:
-        pass
-
-    _state.running = True
-    _state.thread = threading.Thread(target=_watcher_loop, daemon=True, name="owl-watcher")
-    _state.thread.start()
-
-    return {"started": True, "baseline_count": len(_state.baseline_titles)}
+        _state.running = True
+        _state.thread = threading.Thread(
+            target=_watcher_loop, args=(time.monotonic() + duration,),
+            daemon=True, name="owl-watcher",
+        )
+        _state.thread.start()
+        return {"started": True, "baseline_count": len(_state.baseline_titles), "duration": duration}
 
 
 def do_stop_watcher() -> dict:
-    """Stop the background watcher thread.
+    """Stop the watcher and keep any unread events available."""
+    with _state.lock:
+        if not _state.running:
+            return {"error": "Watcher is not running."}
+        _state.stop_event.set()
+        worker = _state.thread
 
-    Returns
-    -------
-    dict
-        ``{"stopped": True, "event_count": int}`` on success,
-        ``{"error": str}`` if not running.
-    """
-    if not _state.running:
-        return {"error": "Watcher is not running."}
-
-    _state.stop_event.set()
-    if _state.thread is not None:
-        _state.thread.join(timeout=3.0)
-
-    event_count = len(_state.events)
-    _state.running = False
-    _state.thread = None
-
-    return {"stopped": True, "event_count": event_count}
+    if worker is not None:
+        worker.join(timeout=3.0)
+        if worker.is_alive():
+            return {"error": "Watcher is finishing its current capture."}
+    with _state.lock:
+        return {"stopped": True, "event_count": len(_state.events)}
 
 
 def do_get_notifications(clear: bool = True) -> dict:
@@ -278,6 +280,7 @@ def register(server) -> int:
     def start_watcher(
         poll_interval: float = 1.0,
         capture_snippets: bool = True,
+        duration: float = 120.0,
     ) -> str:
         """Start watching for new windows, dialogs, and toasts.
 
@@ -290,16 +293,18 @@ def register(server) -> int:
         Parameters:
             poll_interval: Seconds between polls (default 1.0, min 0.2).
             capture_snippets: Whether to screenshot new windows (default True).
+            duration: Seconds until the watcher stops automatically (default 120, max 3600).
         """
         result = do_start_watcher(
             poll_interval=poll_interval,
             capture_snippets=capture_snippets,
+            duration=duration,
         )
         if "error" in result:
             return result["error"]
         return (
             f"Watcher started. Monitoring {result['baseline_count']} existing windows. "
-            f"New windows will be recorded. Use get_notifications to check."
+            f"The watcher stops after {duration:g} seconds. Use get_notifications to check."
         )
 
     @server.tool()

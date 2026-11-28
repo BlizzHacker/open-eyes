@@ -18,7 +18,6 @@ from PIL import Image, ImageChops, ImageStat
 from openowl.screenshot_manager import ScreenshotManager
 
 # Lazy-initialised mss instance (reused across calls).
-_sct: Optional[mss.mss] = None
 
 # The screenshot manager is injected at import time from server.py.
 # For tests, callers can mock this attribute directly.
@@ -133,8 +132,10 @@ def crop_region(img: Image.Image, region: dict) -> Image.Image:
 def capture_screenshot(
     monitor_index: Optional[int] = None,
     region: Optional[dict] = None,
+    *,
+    persist: bool = True,
 ) -> dict:
-    """Capture the screen (or a region) and return metadata + base64 PNG.
+    """Capture the screen (or a region) and return metadata and a base64 JPEG.
 
     Parameters
     ----------
@@ -149,22 +150,10 @@ def capture_screenshot(
     dict
         ``{"image": str, "width": int, "height": int, "path": str}``
     """
-    global _sct
-
-    if _sct is None:
-        _sct = mss.mss()
-
     if monitor_index is None:
         monitor_index = 1
-
-    try:
-        monitor = _sct.monitors[monitor_index]
-        shot = _sct.grab(monitor)
-    except Exception:
-        # Stale DC handle (e.g. after MCP reconnect) — recreate
-        _sct = mss.mss()
-        monitor = _sct.monitors[monitor_index]
-        shot = _sct.grab(monitor)
+    with mss.mss() as capture:
+        shot = capture.grab(capture.monitors[monitor_index])
 
     # Convert mss screenshot to PIL Image
     img = Image.frombytes("RGB", shot.size, shot.rgb)
@@ -188,17 +177,15 @@ def capture_screenshot(
     png_bytes = buf.getvalue()  # name kept for compat
 
     # Save to disk via the screenshot manager
-    path = screenshot_manager.save(png_bytes)
+    path = screenshot_manager.save(png_bytes) if persist else None
 
     # Base64 encode for MCP transport
     b64 = base64.b64encode(png_bytes).decode("ascii")
 
     # Track scale factor for auto-scaling in click()
     global _last_screenshot_scale
-    if img.width != original_width:
+    if persist:
         _last_screenshot_scale = original_width / img.width
-    else:
-        _last_screenshot_scale = 1.0
 
     return {
         "image": b64,
@@ -286,17 +273,11 @@ def get_screen_size() -> list:
 
     Index 0 is the combined virtual screen; 1+ are individual monitors.
     """
-    global _sct
-    if _sct is None:
-        _sct = mss.mss()
-
-    try:
-        _ = _sct.monitors  # probe for stale handle
-    except Exception:
-        _sct = mss.mss()
+    with mss.mss() as capture:
+        screen_geometry = capture.monitors
 
     monitors = []
-    for i, mon in enumerate(_sct.monitors):
+    for i, mon in enumerate(screen_geometry):
         monitors.append({
             "index": i,
             "x": mon["left"],

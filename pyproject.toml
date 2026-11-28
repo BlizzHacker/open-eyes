@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-eyes-by-moveweight"
-version = "0.3.0"
+version = "0.3.1"
 description = "Open Eyes by Move Weight: vision, desktop control and homelab operations (shell, SSH, Proxmox, *arr, services) for Hermes, Open WebUI and other MCP clients."
 readme = "README.md"
 requires-python = ">=3.10"

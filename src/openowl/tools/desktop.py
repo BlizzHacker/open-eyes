@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 
-import pyautogui
+from openowl.tools.input_tools import get_pointer_backend
 
 # Win32-only imports
 if sys.platform == "win32":
@@ -223,7 +223,7 @@ def _desktop_windows(action: str) -> str:
     if action == "create":
         # Pin the terminal BEFORE creating the desktop so it follows us
         _pin_terminal()
-        pyautogui.hotkey("win", "ctrl", "d")
+        get_pointer_backend().hotkey("win", "ctrl", "d")
         time.sleep(0.5)
         _desktop_state["on_isolated"] = True
         _desktop_state["desktops_created"] += 1
@@ -233,13 +233,13 @@ def _desktop_windows(action: str) -> str:
         )
 
     elif action == "switch_left":
-        pyautogui.hotkey("win", "ctrl", "left")
+        get_pointer_backend().hotkey("win", "ctrl", "left")
         time.sleep(0.3)
         _desktop_state["on_isolated"] = False
         return "Switched to the desktop on the left."
 
     elif action == "switch_right":
-        pyautogui.hotkey("win", "ctrl", "right")
+        get_pointer_backend().hotkey("win", "ctrl", "right")
         time.sleep(0.3)
         _desktop_state["on_isolated"] = True
         return "Switched to the desktop on the right."
@@ -253,7 +253,7 @@ def _desktop_windows(action: str) -> str:
             )
         # Unpin before closing so the terminal returns to the original desktop
         _unpin_terminal()
-        pyautogui.hotkey("win", "ctrl", "F4")
+        get_pointer_backend().hotkey("win", "ctrl", "F4")
         time.sleep(0.5)
         _desktop_state["on_isolated"] = False
         _desktop_state["desktops_created"] = max(0, _desktop_state["desktops_created"] - 1)
@@ -268,11 +268,11 @@ def _desktop_darwin(action: str) -> str:
             "then use switch_left/switch_right to navigate."
         )
     elif action == "switch_left":
-        pyautogui.hotkey("ctrl", "left")
+        get_pointer_backend().hotkey("ctrl", "left")
         time.sleep(0.5)
         return "Switched to the Space on the left."
     elif action == "switch_right":
-        pyautogui.hotkey("ctrl", "right")
+        get_pointer_backend().hotkey("ctrl", "right")
         time.sleep(0.5)
         return "Switched to the Space on the right."
     else:  # close
