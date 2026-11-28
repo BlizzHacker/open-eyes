@@ -505,8 +505,8 @@ def register(server) -> int:
             raw_img = Image.open(io.BytesIO(base64.b64decode(result["image"])))
             mouse_pos = None
             try:
-                import pyautogui
-                pos = pyautogui.position()
+                from openowl.tools.lean_pyautogui import load_pyautogui
+                pos = load_pyautogui().position()
                 mouse_pos = (pos[0], pos[1])
             except Exception:
                 pass

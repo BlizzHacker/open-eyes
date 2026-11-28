@@ -19,7 +19,8 @@ def get_pointer_backend():
     if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
         raise RuntimeError("Pointer and keyboard input require an X11 display on Linux.")
     try:
-        import pyautogui
+        from openowl.tools.lean_pyautogui import load_pyautogui
+        pyautogui = load_pyautogui()
     except (ImportError, OSError, KeyError, SystemExit) as exc:
         raise RuntimeError(f"Desktop input is unavailable: {exc}") from exc
 

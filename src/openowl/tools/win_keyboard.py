@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import ctypes
 import time
+from collections.abc import Iterable, Sequence
 from ctypes import wintypes
-from typing import Iterable, List, Sequence
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
@@ -98,7 +98,7 @@ def key_name_to_vk(name: str) -> int:
     raise ValueError(f"Unknown key: {name!r}")
 
 
-def _char_events(char: str) -> List[_INPUT]:
+def _char_events(char: str) -> list[_INPUT]:
     if char == "\n":
         return [_key_input(0x0D, False), _key_input(0x0D, True)]
     if char == "\r":

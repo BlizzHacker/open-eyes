@@ -61,8 +61,17 @@ def test_cursor_overlay_disabled_by_env(monkeypatch):
     assert cursor_overlay._ensure() is None
 
 
-def test_cursor_overlay_writes_commands(monkeypatch):
+def test_cursor_overlay_skips_headless_linux(monkeypatch):
     monkeypatch.setenv("OPEN_EYES_CURSOR", "1")
+    monkeypatch.setattr(cursor_overlay.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    assert cursor_overlay.enabled() is False
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert cursor_overlay.enabled() is True
+
+
+def test_cursor_overlay_writes_commands(monkeypatch):
+    monkeypatch.setattr(cursor_overlay, "enabled", lambda: True)
     proc = MagicMock()
     proc.poll.return_value = None
     monkeypatch.setattr(cursor_overlay, "_proc", proc)
@@ -74,6 +83,7 @@ def test_cursor_overlay_writes_commands(monkeypatch):
 
 def test_region_capture_does_not_reset_click_scale():
     from PIL import Image
+
     from openowl.tools import screenshot
 
     screenshot._last_screenshot_scale = 1.5

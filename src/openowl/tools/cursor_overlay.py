@@ -16,7 +16,6 @@ import os
 import subprocess
 import sys
 import threading
-from typing import Optional
 
 IDLE_EXIT_S = 600
 RING_MS = 700
@@ -24,15 +23,20 @@ BOX_MS = 1200
 ACCENT = "#00e5ff"
 KEY = "#010203"  # transparent colour key
 
-_proc: Optional[subprocess.Popen] = None
+_proc: subprocess.Popen | None = None
 _lock = threading.Lock()
 
 
 def enabled() -> bool:
-    return os.environ.get("OPEN_EYES_CURSOR", "1").lower() not in ("0", "false", "off", "no")
+    if os.environ.get("OPEN_EYES_CURSOR", "1").lower() in ("0", "false", "off", "no"):
+        return False
+    if sys.platform.startswith("linux"):
+        # Tk overlays need X11 (XWayland counts); pure Wayland/headless: skip quietly.
+        return bool(os.environ.get("DISPLAY"))
+    return True
 
 
-def _ensure() -> Optional[subprocess.Popen]:
+def _ensure() -> subprocess.Popen | None:
     global _proc
     if not enabled():
         return None
@@ -100,6 +104,30 @@ def _click_through(widget) -> None:
         style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
 
 
+def _transparent_background(win) -> str:
+    """Make *win* see-through where nothing is drawn; return the canvas colour.
+
+    Windows: colour-key transparency. macOS: native transparent window.
+    Linux/X11: Tk has no colour key, so use window alpha (needs a compositor
+    for true translucency; without one the marker is simply opaque).
+    """
+    if sys.platform == "win32":
+        win.attributes("-transparentcolor", KEY)
+        return KEY
+    if sys.platform == "darwin":
+        try:
+            win.attributes("-transparent", True)
+            win.configure(bg="systemTransparent")
+            return "systemTransparent"
+        except Exception:
+            pass
+    try:
+        win.attributes("-alpha", 0.75)
+    except Exception:
+        pass
+    return "#000000"
+
+
 def _run_overlay() -> None:  # pragma: no cover - needs a display
     import queue
     import tkinter as tk
@@ -111,7 +139,7 @@ def _run_overlay() -> None:  # pragma: no cover - needs a display
         except (AttributeError, OSError):
             pass
 
-    commands: "queue.Queue[str]" = queue.Queue()
+    commands: queue.Queue[str] = queue.Queue()
 
     def reader():
         for line in sys.stdin:
@@ -128,10 +156,9 @@ def _run_overlay() -> None:  # pragma: no cover - needs a display
         win = tk.Toplevel(root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        if sys.platform == "win32":
-            win.attributes("-transparentcolor", KEY)
+        bg = _transparent_background(win)
         win.geometry(f"{w}x{h}+{x}+{y}")
-        canvas = tk.Canvas(win, width=w, height=h, bg=KEY, highlightthickness=0)
+        canvas = tk.Canvas(win, width=w, height=h, bg=bg, highlightthickness=0)
         canvas.pack()
         draw(canvas)
         win.update_idletasks()
