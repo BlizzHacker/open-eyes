@@ -14,6 +14,7 @@ MCP registration:
     register          - wire list_windows, focus_window, launch_app on a Server
 """
 
+import os
 import platform
 import subprocess
 import shlex
@@ -557,6 +558,11 @@ def do_launch_app(path: str, args: Optional[str] = None) -> dict:
         ``{"success": True, "pid": int}`` on success,
         ``{"success": False, "error": str}`` on failure.
     """
+    is_windows = get_platform() == "windows"
+    if is_windows:
+        app_id = _windows_app_id(path)
+        if app_id:
+            return _launch_windows_app_id(app_id)
     try:
         # macOS: .app bundles are directories, must use 'open' command
         if get_platform() == "darwin" and path.endswith(".app"):
@@ -567,12 +573,88 @@ def do_launch_app(path: str, args: Optional[str] = None) -> dict:
         else:
             cmd = [path]
             if args:
-                cmd.extend(shlex.split(args))
+                # POSIX splitting eats Windows backslashes (C:\x -> C:x).
+                cmd.extend(_split_args(args, windows=is_windows))
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         return {"success": True, "pid": proc.pid}
     except (FileNotFoundError, OSError) as exc:
+        if is_windows and not args:
+            app_id = _find_start_app(path)
+            if app_id:
+                return _launch_windows_app_id(app_id)
         return {"success": False, "error": str(exc)}
+
+
+APPS_FOLDER_PREFIX = "shell:appsfolder\\"
+
+
+def _split_args(args: str, *, windows: bool) -> list:
+    """Split an argument string; keep backslashes and strip quotes on Windows."""
+    if not windows:
+        return shlex.split(args)
+    return [part.strip('"') for part in shlex.split(args, posix=False)]
+
+
+def _windows_app_id(path: str) -> Optional[str]:
+    """Return a Start-menu AppID when *path* names one explicitly.
+
+    Accepts ``shell:AppsFolder\\<AppID>`` or a bare packaged AppID such as
+    ``Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows``.
+    """
+    candidate = path.strip().strip('"')
+    if candidate.lower().startswith(APPS_FOLDER_PREFIX):
+        return candidate[len(APPS_FOLDER_PREFIX):]
+    if "!" in candidate and "\\" not in candidate and "/" not in candidate:
+        return candidate
+    return None
+
+
+def _start_apps() -> list:
+    """List installed Start-menu apps as ``[{"Name", "AppID"}]`` (Windows only)."""
+    import json
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+        capture_output=True, text=True, timeout=20,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+    data = json.loads(proc.stdout)
+    return data if isinstance(data, list) else [data]
+
+
+def _find_start_app(name: str) -> Optional[str]:
+    """Resolve an installed app by display name, preferring native packages.
+
+    Packaged apps (``Pkg!App``) win over browser shortcuts (``Brave._crx_...``)
+    so "Chrome Remote Desktop" opens the installed app, not a browser tab.
+    """
+    try:
+        apps = _start_apps()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    wanted = name.strip().lower()
+    exact = [a for a in apps if str(a.get("Name", "")).lower() == wanted]
+    matches = exact or [a for a in apps if wanted in str(a.get("Name", "")).lower()]
+    if not matches:
+        return None
+
+    def rank(app: dict) -> tuple:
+        app_id = str(app.get("AppID", ""))
+        return ("!" not in app_id, "_crx_" in app_id, len(str(app.get("Name", ""))))
+
+    return str(sorted(matches, key=rank)[0]["AppID"])
+
+
+def _launch_windows_app_id(app_id: str) -> dict:
+    """Activate a Start-menu app (Store, MSIX, PWA) through the shell."""
+    try:
+        os.startfile(APPS_FOLDER_PREFIX + app_id)  # type: ignore[attr-defined]
+    except OSError as exc:
+        return {"success": False, "error": str(exc)}
+    return {"success": True, "pid": None, "app_id": app_id}
 
 
 # ------------------------------------------------------------------
@@ -625,11 +707,15 @@ def register(server) -> int:
         """Launch an application.
 
         Parameters:
-            path: Path or name of the executable to launch.
+            path: Executable path or name. On Windows also accepts an installed
+                app's display name ("Outlook", "Chrome Remote Desktop") or its
+                AppID / shell:AppsFolder\\AppID; native packages beat browser shortcuts.
             args: Space-separated arguments (default "").
         """
         result = do_launch_app(path, args=args if args else None)
         if result["success"]:
+            if result.get("app_id"):
+                return f"Launched {path} (app {result['app_id']})."
             return f"Launched {path}."
         return f"Could not launch {path} — {result['error']}"
 
