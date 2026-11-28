@@ -129,6 +129,41 @@ def crop_region(img: Image.Image, region: dict) -> Image.Image:
     return img.crop((x, y, x + w, y + h))
 
 
+MSS_ATTEMPTS = 2
+
+
+def _grab_monitor(monitor_index: int) -> Image.Image:
+    """Grab one monitor as an RGB PIL image.
+
+    mss can fail with ``BitBlt`` inside a long-lived MCP server (worker-thread
+    GDI state, secure-desktop switches, memory pressure) while a fresh process
+    captures fine. Retry once with a new mss context, then fall back to Pillow's
+    independent ImageGrab path so a capture hiccup never blocks the caller.
+    """
+    last_error: Optional[Exception] = None
+    geometry = None
+    for _ in range(MSS_ATTEMPTS):
+        try:
+            with mss.mss() as capture:
+                geometry = capture.monitors[monitor_index]
+                shot = capture.grab(geometry)
+            return Image.frombytes("RGB", shot.size, shot.rgb)
+        except mss.exception.ScreenShotError as exc:
+            last_error = exc
+            time.sleep(0.05)
+    try:
+        from PIL import ImageGrab
+        if geometry is None:
+            return ImageGrab.grab(all_screens=True).convert("RGB")
+        left, top = geometry["left"], geometry["top"]
+        bbox = (left, top, left + geometry["width"], top + geometry["height"])
+        return ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB")
+    except Exception as fallback_error:  # pragma: no cover - platform specific
+        raise RuntimeError(
+            f"screen capture failed (mss: {last_error}; ImageGrab: {fallback_error})"
+        ) from fallback_error
+
+
 def capture_screenshot(
     monitor_index: Optional[int] = None,
     region: Optional[dict] = None,
@@ -152,11 +187,7 @@ def capture_screenshot(
     """
     if monitor_index is None:
         monitor_index = 1
-    with mss.mss() as capture:
-        shot = capture.grab(capture.monitors[monitor_index])
-
-    # Convert mss screenshot to PIL Image
-    img = Image.frombytes("RGB", shot.size, shot.rgb)
+    img = _grab_monitor(monitor_index)
 
     # Optionally crop
     if region is not None:

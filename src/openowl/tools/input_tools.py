@@ -246,6 +246,17 @@ def _send_keys_applescript(keys: str) -> Optional[dict]:
     return {"action": "send_keys", "keys": keys, "method": "applescript"}
 
 
+def _safe_capture(capture, region: Optional[dict] = None) -> Optional[dict]:
+    """Best-effort verification capture; returns None instead of raising."""
+    try:
+        if region is None:
+            return capture(persist=False)
+        return capture(region=region, persist=False)
+    except Exception as exc:
+        print(f"[open-eyes] verification capture skipped: {exc}", file=sys.stderr)
+        return None
+
+
 def validate_button(button: str) -> str:
     """Validate and normalise a mouse button name.
 
@@ -314,7 +325,9 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
         "w": 400,
         "h": 400,
     }
-    before = capture_screenshot(region=region, persist=False)
+    # Verification captures are best effort: a capture failure must never
+    # stop the click itself from happening.
+    before = _safe_capture(capture_screenshot, region)
 
     get_pointer_backend().click(x=x, y=y, button=button, clicks=clicks)
 
@@ -327,8 +340,11 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     post_title = get_foreground_title()
 
     # Capture same region after click
-    after = capture_screenshot(region=region, persist=False)
-    pixel_diff = compare_screenshots(before["image"], after["image"])
+    after = _safe_capture(capture_screenshot, region)
+    if before is not None and after is not None:
+        pixel_diff = compare_screenshots(before["image"], after["image"])
+    else:
+        pixel_diff = 1.0 if pre_title != post_title else 0.0
 
     result = {
         "action": "click",
@@ -470,7 +486,7 @@ def do_scroll(
     get_pointer_backend().moveTo(x, y)
 
     # Capture before scroll
-    before = capture_screenshot(persist=False)
+    before = _safe_capture(capture_screenshot)
 
     use_keyboard = False
     if amount is not None:
@@ -513,8 +529,11 @@ def do_scroll(
     time.sleep(0.3)
 
     # Capture after scroll
-    after = capture_screenshot(persist=False)
-    pixel_diff = compare_screenshots(before["image"], after["image"])
+    after = _safe_capture(capture_screenshot)
+    if before is not None and after is not None:
+        pixel_diff = compare_screenshots(before["image"], after["image"])
+    else:
+        pixel_diff = 1.0  # unverifiable: do not trigger the "no scroll" fallback
 
     result = {
         "action": "scroll",
