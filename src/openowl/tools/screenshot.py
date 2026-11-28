@@ -214,8 +214,11 @@ def capture_screenshot(
     b64 = base64.b64encode(png_bytes).decode("ascii")
 
     # Track scale factor for auto-scaling in click()
+    # Only full-monitor captures define click space: a region capture is
+    # unscaled, and letting it reset the factor made the next click land
+    # at 1:1 coordinates (in the wrong window).
     global _last_screenshot_scale
-    if persist:
+    if persist and region is None:
         _last_screenshot_scale = original_width / img.width
 
     return {

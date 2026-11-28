@@ -86,7 +86,10 @@ def _find_ancestor_window_win32() -> bool:
                 if fg_tid != our_tid:
                     AttachThreadInput(our_tid, fg_tid, True)
 
-                ShowWindow(hwnd, 9)  # SW_RESTORE
+                # Only un-minimize: SW_RESTORE on a snapped/maximized window
+                # moves it to its old floating position and wrecks the layout.
+                if user32.IsIconic(hwnd):
+                    ShowWindow(hwnd, 9)  # SW_RESTORE
                 BringWindowToTop(hwnd)
                 SetForegroundWindow(hwnd)
 

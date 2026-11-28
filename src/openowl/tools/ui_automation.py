@@ -292,6 +292,25 @@ def do_click_element(
     window_title: Optional[str] = None,
     index: int = 0,
 ) -> dict:
+    """Click an element (see _click_element_cascade) and outline what was hit."""
+    result = _click_element_cascade(name, role, window_title, index)
+    elem = result.get("element") if result.get("success") else None
+    if elem and all(k in elem for k in ("x", "y", "width", "height")):
+        try:
+            from openowl.tools import cursor_overlay
+            cursor_overlay.box(elem["x"], elem["y"], elem["width"], elem["height"],
+                               str(elem.get("name") or name or "")[:40])
+        except Exception:
+            pass
+    return result
+
+
+def _click_element_cascade(
+    name: Optional[str] = None,
+    role: Optional[str] = None,
+    window_title: Optional[str] = None,
+    index: int = 0,
+) -> dict:
     """Find an element and click its center. Uses a 3-tier cascade:
 
     1. Accessibility tree (exact match) — best for native apps

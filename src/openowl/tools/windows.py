@@ -360,9 +360,10 @@ def _focus_window_win32(title: str, action: str) -> dict:
         if fg_tid != our_tid:
             AttachThreadInput(our_tid, fg_tid, True)
 
-        # If the window is minimized, restore it first
-        SW_SHOW = 5
-        ShowWindow(target_hwnd, SW_RESTORE)
+        # Only un-minimize: SW_RESTORE on a snapped/maximized window moves it
+        # back to its old floating position and wrecks the user's layout.
+        if user32.IsIconic(target_hwnd):
+            ShowWindow(target_hwnd, SW_RESTORE)
         BringWindowToTop(target_hwnd)
         SetForegroundWindow(target_hwnd)
 

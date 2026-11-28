@@ -25,7 +25,50 @@ def get_pointer_backend():
 
     pyautogui.FAILSAFE = False  # Preserve the existing desktop guard policy.
     pyautogui.PAUSE = 0.05
+    if sys.platform == "win32":
+        return _ScanCodeKeyboard(pyautogui)
     return pyautogui
+
+
+class _ScanCodeKeyboard:
+    """pyautogui for the mouse, scan-coded SendInput for the keyboard (Windows).
+
+    pyautogui's keyboard uses scan code 0, which Chrome Remote Desktop, browser
+    RDP/VNC clients, VM consoles and many games silently drop.
+    """
+
+    def __init__(self, pyautogui_module):
+        self._pg = pyautogui_module
+
+    def __getattr__(self, name):
+        return getattr(self._pg, name)
+
+    def write(self, text, interval=0.0):
+        from openowl.tools import win_keyboard
+        win_keyboard.release_modifiers()
+        win_keyboard.type_text(text, interval=interval)
+
+    typewrite = write
+
+    def press(self, key, presses=1, interval=0.0):
+        from openowl.tools import win_keyboard
+        for _ in range(max(1, presses)):
+            win_keyboard.press(key)
+            if interval:
+                import time
+                time.sleep(interval)
+
+    def hotkey(self, *keys, **_kwargs):
+        from openowl.tools import win_keyboard
+        win_keyboard.hotkey(keys)
+
+    def keyDown(self, key):
+        from openowl.tools import win_keyboard
+        win_keyboard.key_down(key)
+
+    def keyUp(self, key):
+        from openowl.tools import win_keyboard
+        win_keyboard.key_up(key)
 
 
 # Win32-only: ctypes for console API (WriteConsoleInputW, AttachConsole, etc.)
@@ -246,6 +289,15 @@ def _send_keys_applescript(keys: str) -> Optional[dict]:
     return {"action": "send_keys", "keys": keys, "method": "applescript"}
 
 
+def _show_cursor(x: int, y: int, label: str = "") -> None:
+    """Draw the visible agent cursor; never let the overlay break an action."""
+    try:
+        from openowl.tools import cursor_overlay
+        cursor_overlay.ring(x, y, label)
+    except Exception:
+        pass
+
+
 def _safe_capture(capture, region: Optional[dict] = None) -> Optional[dict]:
     """Best-effort verification capture; returns None instead of raising."""
     try:
@@ -329,6 +381,7 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     # stop the click itself from happening.
     before = _safe_capture(capture_screenshot, region)
 
+    _show_cursor(x, y, "click" if clicks == 1 else f"{clicks}x click")
     get_pointer_backend().click(x=x, y=y, button=button, clicks=clicks)
 
     time.sleep(0.5)
@@ -484,6 +537,7 @@ def do_scroll(
         y = round(y * scale)
 
     get_pointer_backend().moveTo(x, y)
+    _show_cursor(x, y, f"scroll {direction}")
 
     # Capture before scroll
     before = _safe_capture(capture_screenshot)
