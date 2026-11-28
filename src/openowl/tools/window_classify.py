@@ -13,7 +13,6 @@ Used by input_tools (routing), safety (desktop guard), and ui_automation.
 import platform
 import sys
 import time
-from typing import Optional
 
 # Classification constants
 CONSOLE_CLASSES = {"ConsoleWindowClass"}

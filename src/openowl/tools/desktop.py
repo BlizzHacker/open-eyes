@@ -129,7 +129,7 @@ def _find_host_terminal_hwnd() -> int | None:
                 return True
             length = user32.GetWindowTextLengthW(hwnd)
             if length > 0:
-                found_hwnd[0] = hwnd
+                found_hwnd[0] = hwnd  # noqa: B023 - callback runs synchronously in this iteration
                 return False  # stop enumeration
             return True
 

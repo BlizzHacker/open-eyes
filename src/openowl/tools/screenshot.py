@@ -10,7 +10,6 @@ Provides:
 import base64
 import io
 import time
-from typing import Optional
 
 import mss
 from PIL import Image, ImageChops, ImageStat
@@ -21,7 +20,7 @@ from openowl.screenshot_manager import ScreenshotManager
 
 # The screenshot manager is injected at import time from server.py.
 # For tests, callers can mock this attribute directly.
-screenshot_manager: Optional[ScreenshotManager] = None
+screenshot_manager: ScreenshotManager | None = None
 
 # Max width for screenshots sent to Claude. Images wider than this are
 # downscaled proportionally.  1280px is the sweet spot: all UI text,
@@ -39,7 +38,7 @@ _last_screenshot_scale: float = 1.0
 # ------------------------------------------------------------------
 
 # Cached DPI scale (queried once at first use)
-_dpi_scale: Optional[float] = None
+_dpi_scale: float | None = None
 
 
 def _query_dpi() -> float:
@@ -69,7 +68,7 @@ def get_screenshot_scale() -> float:
     return _last_screenshot_scale
 
 
-def physical_to_logical(x: int, y: int, scale: Optional[float] = None) -> tuple[int, int]:
+def physical_to_logical(x: int, y: int, scale: float | None = None) -> tuple[int, int]:
     """Convert physical (screenshot) pixels to logical (input) pixels."""
     if scale is None:
         scale = get_dpi_scale()
@@ -78,7 +77,7 @@ def physical_to_logical(x: int, y: int, scale: Optional[float] = None) -> tuple[
     return (int(x / scale), int(y / scale))
 
 
-def logical_to_physical(x: int, y: int, scale: Optional[float] = None) -> tuple[int, int]:
+def logical_to_physical(x: int, y: int, scale: float | None = None) -> tuple[int, int]:
     """Convert logical (input) pixels to physical (screenshot) pixels."""
     if scale is None:
         scale = get_dpi_scale()
@@ -92,11 +91,11 @@ def logical_to_physical(x: int, y: int, scale: Optional[float] = None) -> tuple[
 # ------------------------------------------------------------------
 
 def _build_region(
-    x: Optional[int],
-    y: Optional[int],
-    w: Optional[int],
-    h: Optional[int],
-) -> Optional[dict]:
+    x: int | None,
+    y: int | None,
+    w: int | None,
+    h: int | None,
+) -> dict | None:
     """Build a region dict from individual x/y/w/h params.
 
     Returns None if any parameter is None.
@@ -140,7 +139,7 @@ def _grab_monitor(monitor_index: int) -> Image.Image:
     captures fine. Retry once with a new mss context, then fall back to Pillow's
     independent ImageGrab path so a capture hiccup never blocks the caller.
     """
-    last_error: Optional[Exception] = None
+    last_error: Exception | None = None
     geometry = None
     for _ in range(MSS_ATTEMPTS):
         try:
@@ -165,8 +164,8 @@ def _grab_monitor(monitor_index: int) -> Image.Image:
 
 
 def capture_screenshot(
-    monitor_index: Optional[int] = None,
-    region: Optional[dict] = None,
+    monitor_index: int | None = None,
+    region: dict | None = None,
     *,
     persist: bool = True,
 ) -> dict:
@@ -236,8 +235,8 @@ def wait_for_change(
     timeout: float = 5.0,
     threshold: float = 0.01,
     poll_interval: float = 0.5,
-    region: Optional[dict] = None,
-    monitor_index: Optional[int] = None,
+    region: dict | None = None,
+    monitor_index: int | None = None,
 ) -> dict:
     """Poll the screen until it changes or *timeout* elapses.
 
@@ -330,8 +329,8 @@ def get_screen_size() -> list:
 def annotate_image(
     img: Image.Image,
     grid: bool = True,
-    mouse_pos: Optional[tuple[int, int]] = None,
-    elements: Optional[list[dict]] = None,
+    mouse_pos: tuple[int, int] | None = None,
+    elements: list[dict] | None = None,
     grid_spacing: int = 500,
     scale: float = 1.0,
 ) -> Image.Image:
@@ -354,7 +353,7 @@ def annotate_image(
 
     try:
         font = ImageFont.truetype("arial.ttf", 14)
-    except (IOError, OSError):
+    except OSError:
         font = ImageFont.load_default()
 
     w, h = img.size
@@ -463,7 +462,7 @@ def register(server) -> int:
     """
     from mcp.server.fastmcp import Image as McpImage
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def screenshot(
@@ -486,7 +485,8 @@ def register(server) -> int:
             from openowl.tools.target_window import ensure_focus, get_target
             if get_target():
                 ensure_focus()
-                import time; time.sleep(0.3)
+                import time
+                time.sleep(0.3)
         except Exception:
             pass
         region = _build_region(region_x, region_y, region_w, region_h)
@@ -536,8 +536,8 @@ def register(server) -> int:
             useful = [e for e in elements if e.get("name", "").strip()]
             if len(useful) < 3:
                 try:
-                    from openowl.tools.visual_detect import detect_ui_regions, format_regions_text
                     from openowl.tools.target_window import get_target
+                    from openowl.tools.visual_detect import detect_ui_regions, format_regions_text
 
                     # Crop to target window bounds to avoid terminal bleed-through
                     detect_img = raw_img
@@ -589,7 +589,7 @@ def register(server) -> int:
         # --- OCR text overlay (always-on for non-annotated screenshots) ---
         ocr_text = ""
         try:
-            from openowl.tools.ocr import _run_ocr_parallel, _build_phrases, _deduplicate_words
+            from openowl.tools.ocr import _build_phrases, _deduplicate_words, _run_ocr_parallel
             # Run normal + inverted OCR in parallel (saves ~0.5-1s)
             raw_words, inv_words = _run_ocr_parallel(result["path"])
             if inv_words:

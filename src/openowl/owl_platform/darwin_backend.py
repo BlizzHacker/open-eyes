@@ -99,8 +99,8 @@ def _cg_window_list() -> list[dict]:
     try:
         from Quartz import (  # type: ignore[import-untyped]
             CGWindowListCopyWindowInfo,
-            kCGWindowListOptionOnScreenOnly,
             kCGNullWindowID,
+            kCGWindowListOptionOnScreenOnly,
         )
     except ImportError:
         return []
@@ -122,11 +122,11 @@ def list_windows_native() -> list[dict]:
     """
     try:
         from Quartz import (  # type: ignore[import-untyped]
+            kCGWindowBounds,
+            kCGWindowLayer,
             kCGWindowName,
             kCGWindowOwnerName,
             kCGWindowOwnerPID,
-            kCGWindowBounds,
-            kCGWindowLayer,
         )
     except ImportError:
         return []
@@ -168,9 +168,9 @@ def get_foreground_title() -> str:
     try:
         from AppKit import NSWorkspace  # type: ignore[import-untyped]
         from Quartz import (  # type: ignore[import-untyped]
+            kCGWindowLayer,
             kCGWindowName,
             kCGWindowOwnerPID,
-            kCGWindowLayer,
         )
     except ImportError:
         return ""
@@ -214,15 +214,15 @@ def focus_window_native(title: str, action: str) -> dict:
         ``{"success": False, "error": str}`` on failure.
     """
     try:
+        from AppKit import (  # type: ignore[import-untyped]
+            NSApplicationActivateIgnoringOtherApps,
+            NSRunningApplication,
+        )
         from Quartz import (  # type: ignore[import-untyped]
+            kCGWindowLayer,
             kCGWindowName,
             kCGWindowOwnerName,
             kCGWindowOwnerPID,
-            kCGWindowLayer,
-        )
-        from AppKit import (  # type: ignore[import-untyped]
-            NSRunningApplication,
-            NSApplicationActivateIgnoringOtherApps,
         )
     except ImportError:
         return {"success": False, "error": "PyObjC (Quartz/AppKit) not available"}
@@ -282,10 +282,10 @@ def focus_window_native(title: str, action: str) -> dict:
     # -- actions requiring AXUIElement: minimize / maximize / restore ---------
     try:
         from ApplicationServices import (  # type: ignore[import-untyped]
-            AXUIElementCreateApplication,
-            AXUIElementSetAttributeValue,
             AXUIElementCopyAttributeValue,
+            AXUIElementCreateApplication,
             AXUIElementPerformAction,
+            AXUIElementSetAttributeValue,
         )
     except ImportError:
         return {
@@ -366,9 +366,9 @@ def find_host_terminal_hwnd() -> int | None:
     """
     try:
         from Quartz import (  # type: ignore[import-untyped]
-            kCGWindowOwnerPID,
             kCGWindowLayer,
             kCGWindowNumber,
+            kCGWindowOwnerPID,
         )
     except ImportError:
         return None
@@ -426,7 +426,7 @@ def classify_window_native(handle=None) -> dict:
         Ignored on macOS (kept for API compatibility with win32_backend).
     """
     try:
-        from AppKit import NSWorkspace, NSRunningApplication  # type: ignore[import-untyped]
+        from AppKit import NSWorkspace  # type: ignore[import-untyped]
     except ImportError:
         return {"type": "generic", "process_name": "", "bundle_id": "", "pid": 0}
 
@@ -461,12 +461,12 @@ def _get_app_info_for_title(title: str | None = None) -> dict | None:
     Returns None if no match found.
     """
     try:
-        from AppKit import NSWorkspace, NSRunningApplication  # type: ignore[import-untyped]
+        from AppKit import NSRunningApplication, NSWorkspace  # type: ignore[import-untyped]
         from Quartz import (  # type: ignore[import-untyped]
+            kCGWindowLayer,
             kCGWindowName,
             kCGWindowOwnerName,
             kCGWindowOwnerPID,
-            kCGWindowLayer,
         )
     except ImportError:
         return None
@@ -741,13 +741,13 @@ def ax_get_frontmost_app():
 def ax_get_app_for_title(title: str):
     """Find app AXUIElement by window title search."""
     try:
+        from ApplicationServices import AXUIElementCreateApplication  # type: ignore[import-untyped]
         from Quartz import (  # type: ignore[import-untyped]
+            kCGWindowLayer,
             kCGWindowName,
             kCGWindowOwnerName,
             kCGWindowOwnerPID,
-            kCGWindowLayer,
         )
-        from ApplicationServices import AXUIElementCreateApplication  # type: ignore[import-untyped]
     except ImportError:
         return None
 
@@ -815,8 +815,8 @@ def ax_get_focused_element() -> dict:
     """Get the currently focused UI element via AXFocusedUIElement."""
     try:
         from ApplicationServices import (  # type: ignore[import-untyped]
-            AXUIElementCreateSystemWide,
             AXUIElementCopyAttributeValue,
+            AXUIElementCreateSystemWide,
         )
     except ImportError:
         return {"found": False, "error": "ApplicationServices not available"}
@@ -850,11 +850,11 @@ def run_ocr_native(image_path: str) -> list[dict]:
     """
     try:
         import Vision  # type: ignore[import-untyped]
-        from Quartz import (  # type: ignore[import-untyped]
-            CGImageSourceCreateWithURL,
-            CGImageSourceCreateImageAtIndex,
-        )
         from Foundation import NSURL  # type: ignore[import-untyped]
+        from Quartz import (  # type: ignore[import-untyped]
+            CGImageSourceCreateImageAtIndex,
+            CGImageSourceCreateWithURL,
+        )
     except ImportError:
         return []
 

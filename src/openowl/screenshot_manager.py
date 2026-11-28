@@ -1,9 +1,8 @@
 """Manages screenshot file lifecycle with a rolling cap."""
 
 import os
-import time
 import threading
-from typing import Dict, List
+import time
 
 
 class ScreenshotManager:
@@ -45,12 +44,12 @@ class ScreenshotManager:
             self._enforce_cap()
             return path
 
-    def list_screenshots(self) -> List[Dict]:
+    def list_screenshots(self) -> list[dict]:
         """Return metadata for every screenshot, sorted newest-first.
 
         Each entry is a dict with keys: ``path``, ``name``, ``created``, ``size``.
         """
-        entries: List[Dict] = []
+        entries: list[dict] = []
         try:
             names = os.listdir(self._directory)
         except FileNotFoundError:

@@ -10,7 +10,8 @@ Provides:
 
 import sys
 import threading
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 _SENTINEL = object()
 

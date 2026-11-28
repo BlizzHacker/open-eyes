@@ -33,7 +33,7 @@ class _BearerTokenMiddleware:
 
     def __init__(self, app, token: str, activity: _RequestActivity) -> None:
         self.app = app
-        self.expected = f"Bearer {token}".encode("utf-8")
+        self.expected = f"Bearer {token}".encode()
         self.activity = activity
 
     async def __call__(self, scope, receive, send):

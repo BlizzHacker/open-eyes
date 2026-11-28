@@ -2,10 +2,10 @@
 
 import base64
 import io
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
-from unittest.mock import patch, MagicMock
 
 
 def _make_b64(arr: np.ndarray) -> str:

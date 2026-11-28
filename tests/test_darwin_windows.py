@@ -4,6 +4,7 @@ All tests are skipped on non-darwin platforms.
 """
 
 import sys
+
 import pytest
 
 pytestmark = pytest.mark.skipif(

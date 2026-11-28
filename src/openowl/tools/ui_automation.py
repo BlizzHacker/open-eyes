@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import sys
 from difflib import SequenceMatcher
-from typing import Optional
 
 from openowl.tools.input_tools import do_click
 
@@ -56,15 +55,15 @@ def _element_to_dict(elem) -> dict:
 
 
 def _do_find_element_darwin(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
 ) -> dict:
     """macOS implementation using AXUIElement."""
     from openowl.owl_platform.darwin_backend import (
-        ax_get_frontmost_app,
-        ax_get_app_for_title,
         ax_find_elements,
+        ax_get_app_for_title,
+        ax_get_frontmost_app,
     )
 
     if window_title:
@@ -83,15 +82,15 @@ def _do_find_element_darwin(
 
 
 def _do_list_elements_darwin(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_depth: int = 5,
-    role: Optional[str] = None,
+    role: str | None = None,
 ) -> dict:
     """macOS implementation using AXUIElement."""
     from openowl.owl_platform.darwin_backend import (
-        ax_get_frontmost_app,
-        ax_get_app_for_title,
         ax_find_elements,
+        ax_get_app_for_title,
+        ax_get_frontmost_app,
     )
 
     if window_title:
@@ -109,9 +108,9 @@ def _do_list_elements_darwin(
 
 
 def do_find_element(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Find UI elements by name and/or role in a window.
@@ -209,10 +208,10 @@ def _windows_activate(name, role, window_title, index):
 
 
 def _fuzzy_find_nearest(
-    name: Optional[str],
-    role: Optional[str],
-    window_title: Optional[str],
-) -> Optional[dict]:
+    name: str | None,
+    role: str | None,
+    window_title: str | None,
+) -> dict | None:
     """Find the nearest element by fuzzy name match or role proximity.
 
     Returns dict with 'element', 'confidence', 'match_method' or None.
@@ -287,9 +286,9 @@ def _click_and_report(elem: dict, method: str, name: str = "",
 
 
 def do_click_element(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Click an element (see _click_element_cascade) and outline what was hit."""
@@ -306,9 +305,9 @@ def do_click_element(
 
 
 def _click_element_cascade(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Find an element and click its center. Uses a 3-tier cascade:
@@ -404,9 +403,9 @@ def _click_element_cascade(
 
 
 def do_list_elements(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_depth: int = 5,
-    role: Optional[str] = None,
+    role: str | None = None,
 ) -> dict:
     """List accessible elements in a window.
 
@@ -488,8 +487,8 @@ def do_get_focused_element() -> dict:
 
 def do_smart_find(
     name: str,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Resilient element discovery: UIA first, then OCR fallback.
@@ -544,7 +543,7 @@ def do_smart_find(
 
 
 def do_ui_fingerprint(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_elements: int = 20,
 ) -> dict:
     """Compute a lightweight fingerprint of the current UI layout.
@@ -575,8 +574,10 @@ def do_ui_fingerprint(
 def register(server) -> int:
     """Register find_element, click_element, list_elements, get_focused_element, smart_find, ui_fingerprint tools."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def find_element(

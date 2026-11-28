@@ -15,7 +15,6 @@ import io
 import math
 import threading
 import time
-from typing import Optional
 
 from openowl.tools.windows import do_list_windows
 
@@ -67,7 +66,7 @@ class _WatcherState:
 
     def __init__(self):
         self.running = False
-        self.thread: Optional[threading.Thread] = None
+        self.thread: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.events: list[dict] = []

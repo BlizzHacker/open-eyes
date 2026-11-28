@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 from threading import BoundedSemaphore
-from typing import Optional
 
 from PIL import Image, ImageOps
 
@@ -25,14 +24,14 @@ _OCR_TIMEOUT = 25.0
 _ocr_slot = BoundedSemaphore(1)
 
 
-def _get_window_rect(window_title: str) -> Optional[dict]:
+def _get_window_rect(window_title: str) -> dict | None:
     """Get a window's bounding rect for region-scoped OCR.
 
     Uses find_matching_window() for shared matching logic.
     Returns {"x": int, "y": int, "w": int, "h": int} or None if not found.
     Clamps negative coordinates to 0 (common for maximized windows).
     """
-    from openowl.tools.windows import find_matching_window, do_list_windows
+    from openowl.tools.windows import do_list_windows, find_matching_window
     all_windows = do_list_windows()
     result = find_matching_window(window_title, all_windows)
     if result["window"] is None:
@@ -182,7 +181,7 @@ def _capture_image_path() -> str:
     return capture_screenshot()["path"]
 
 
-def _score_content_area(match: dict, window_rect: Optional[dict]) -> float:
+def _score_content_area(match: dict, window_rect: dict | None) -> float:
     """Score an OCR match — lower is better (more likely content area).
 
     Penalises:
@@ -218,10 +217,10 @@ def _score_content_area(match: dict, window_rect: Optional[dict]) -> float:
 def do_find_text(
     query: str,
     case_sensitive: bool = False,
-    image_path: Optional[str] = None,
-    window_title: Optional[str] = None,
+    image_path: str | None = None,
+    window_title: str | None = None,
     prefer_content: bool = True,
-    near_y: Optional[int] = None,
+    near_y: int | None = None,
 ) -> dict:
     """Find text on screen using normal and inverted OCR passes.
 
@@ -326,9 +325,9 @@ def do_click_text(
     query: str,
     occurrence: int = 1,
     case_sensitive: bool = False,
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     prefer_content: bool = True,
-    near_y: Optional[int] = None,
+    near_y: int | None = None,
 ) -> dict:
     """Find text on screen and click the Nth occurrence.
 
@@ -400,7 +399,7 @@ def do_click_in_region(
     query: str,
     region: str = "center",
     case_sensitive: bool = False,
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
 ) -> dict:
     """Find text within a screen region and click it.
 
@@ -488,9 +487,10 @@ def do_click_in_region(
 def register(server) -> int:
     """Register find_text, click_text, and click_in_region tools."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def find_text(

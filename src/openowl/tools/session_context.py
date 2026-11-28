@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass, field
 
 
 @dataclass
@@ -18,10 +17,10 @@ class ActionRecord:
     tool: str
     summary: str
     timestamp: float = field(default_factory=time.time)
-    coordinates: Optional[dict] = None  # {"x": int, "y": int}
-    visual_change: Optional[bool] = None
-    target_text: Optional[str] = None
-    window_title: Optional[str] = None
+    coordinates: dict | None = None  # {"x": int, "y": int}
+    visual_change: bool | None = None
+    target_text: str | None = None
+    window_title: str | None = None
 
 
 class SessionContext:
@@ -29,7 +28,7 @@ class SessionContext:
 
     def __init__(self, max_history: int = 10):
         self._history: deque[ActionRecord] = deque(maxlen=max_history)
-        self._target_window: Optional[str] = None
+        self._target_window: str | None = None
         self._session_start = time.time()
 
     def record(self, action: ActionRecord) -> None:
@@ -96,7 +95,7 @@ class SessionContext:
 
         return "\n".join(lines)
 
-    def get_last_action(self) -> Optional[ActionRecord]:
+    def get_last_action(self) -> ActionRecord | None:
         """Return the most recent action, or None."""
         return self._history[-1] if self._history else None
 

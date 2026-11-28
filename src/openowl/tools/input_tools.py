@@ -8,10 +8,10 @@ Server instance.
 import os
 import sys
 from functools import lru_cache
-from typing import List, Optional
 
-from openowl.tools.window_classify import get_foreground_type, classify_window
 from openowl.tools.session_context import ActionRecord
+from openowl.tools.window_classify import get_foreground_type
+
 
 @lru_cache(maxsize=1)
 def get_pointer_backend():
@@ -217,7 +217,7 @@ def _send_keys_to_console(pid: int, keys: str, hwnd: int = 0) -> dict:
 # Helper / validation functions
 # ------------------------------------------------------------------
 
-def parse_hotkey(keys: str) -> List[str]:
+def parse_hotkey(keys: str) -> list[str]:
     """Parse a hotkey string like ``'ctrl+s'`` into ``['ctrl', 's']``."""
     return [k.strip().lower() for k in keys.split("+")]
 
@@ -242,7 +242,7 @@ _APPLESCRIPT_MODIFIERS = {
 }
 
 
-def _send_keys_applescript(keys: str) -> Optional[dict]:
+def _send_keys_applescript(keys: str) -> dict | None:
     """Send keys via AppleScript System Events. Returns result dict or None to fall through.
 
     More reliable than pyautogui.hotkey() on macOS because it uses the
@@ -299,7 +299,7 @@ def _show_cursor(x: int, y: int, label: str = "") -> None:
         pass
 
 
-def _safe_capture(capture, region: Optional[dict] = None) -> Optional[dict]:
+def _safe_capture(capture, region: dict | None = None) -> dict | None:
     """Best-effort verification capture; returns None instead of raising."""
     try:
         if region is None:
@@ -354,8 +354,14 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     captures a small region around the click point to detect visual changes.
     """
     import time
+
+    from openowl.tools.screenshot import (
+        MAX_SCREENSHOT_WIDTH,
+        capture_screenshot,
+        compare_screenshots,
+        get_screenshot_scale,
+    )
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import capture_screenshot, compare_screenshots, get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
     button = validate_button(button)
 
@@ -509,8 +515,8 @@ def do_send_keys(keys: str) -> dict:
 
 def do_scroll(
     x: int, y: int, direction: str,
-    amount: Optional[int] = None,
-    pages: Optional[float] = None,
+    amount: int | None = None,
+    pages: float | None = None,
 ) -> dict:
     """Move to (*x*, *y*) and scroll in *direction*.
 
@@ -526,8 +532,14 @@ def do_scroll(
     scroll actually changed anything on screen.
     """
     import time
+
+    from openowl.tools.screenshot import (
+        MAX_SCREENSHOT_WIDTH,
+        capture_screenshot,
+        compare_screenshots,
+        get_screenshot_scale,
+    )
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import capture_screenshot, compare_screenshots, get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
     direction = validate_direction(direction)
 
@@ -639,8 +651,8 @@ def do_drag(
     duration: float = 0.5,
 ) -> dict:
     """Drag from (*from_x*, *from_y*) to (*to_x*, *to_y*)."""
+    from openowl.tools.screenshot import MAX_SCREENSHOT_WIDTH, get_screenshot_scale
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
 
     # Auto-scale screenshot-space coords to screen-space
@@ -669,8 +681,8 @@ def do_drag(
 
 def do_hover(x: int, y: int) -> dict:
     """Move the mouse to (*x*, *y*) without clicking."""
+    from openowl.tools.screenshot import MAX_SCREENSHOT_WIDTH, get_screenshot_scale
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
 
     # Auto-scale screenshot-space coords to screen-space
@@ -694,7 +706,9 @@ def do_paste_text(text: str) -> dict:
     Preserves the original clipboard content and restores it afterward.
     """
     import time
+
     import pyperclip
+
     from openowl.tools.target_window import ensure_focus
     ensure_focus()
 
@@ -760,8 +774,10 @@ def register(server) -> int:
     Returns the number of tools registered (7).
     """
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def click(
@@ -790,7 +806,7 @@ def register(server) -> int:
         except ActionTimeoutError:
             return "Click timed out — the app may be unresponsive."
 
-        diff_pct = result.get('pixel_diff', 0) * 100
+        result.get('pixel_diff', 0) * 100
         needs_screenshot = not result.get("visual_change", False) or result.get("navigation_warning")
 
         if result['clicks'] > 1:
@@ -843,20 +859,20 @@ def register(server) -> int:
         """
         # Auto-redirect long text to paste_text to prevent corruption
         if len(text) > 200:
-            paste_result = with_timeout(
+            with_timeout(
                 lambda: do_paste_text(text),
                 timeout=5.0,
             )
             return "Text was long — pasted via clipboard to avoid errors."
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_type_text(text, interval=interval),
                 timeout=10.0,
             )
         except ActionTimeoutError:
             # Timeout recovery: switch to paste
             try:
-                paste_result = with_timeout(
+                with_timeout(
                     lambda: do_paste_text(text),
                     timeout=5.0,
                 )
@@ -886,8 +902,8 @@ def register(server) -> int:
         x: int,
         y: int,
         direction: str,
-        amount: Optional[int] = None,
-        pages: Optional[float] = None,
+        amount: int | None = None,
+        pages: float | None = None,
     ) -> list:
         """Scroll the mouse wheel at a screen position.
 
@@ -908,7 +924,7 @@ def register(server) -> int:
 
         from openowl.tools.screenshot import capture_screenshot
         shot = capture_screenshot()
-        diff_pct = result['pixel_diff'] * 100
+        result['pixel_diff'] * 100
 
         method = result.get("method", "wheel")
         if method == "keyboard":
@@ -941,7 +957,7 @@ def register(server) -> int:
             duration: How long the drag takes in seconds (default 0.5).
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_drag(from_x, from_y, to_x, to_y, duration=duration),
                 timeout=5.0,
             )
@@ -965,7 +981,7 @@ def register(server) -> int:
             y: Vertical pixel coordinate.
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_hover(x, y),
                 timeout=3.0,
             )
@@ -989,7 +1005,7 @@ def register(server) -> int:
             text: The text to paste.
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_paste_text(text),
                 timeout=5.0,
             )

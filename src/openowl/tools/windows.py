@@ -16,10 +16,8 @@ MCP registration:
 
 import os
 import platform
-import subprocess
 import shlex
-from typing import List, Optional
-
+import subprocess
 
 # ------------------------------------------------------------------
 # Helpers
@@ -136,7 +134,7 @@ def _get_process_name_win32(pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
-def _list_windows_win32() -> List[dict]:
+def _list_windows_win32() -> list[dict]:
     """List visible windows on Windows using Win32 EnumWindows via ctypes."""
     import ctypes
     import ctypes.wintypes
@@ -189,7 +187,7 @@ def _list_windows_win32() -> List[dict]:
     return windows
 
 
-def _list_windows_darwin() -> List[dict]:
+def _list_windows_darwin() -> list[dict]:
     """List visible windows on macOS using AppleScript."""
     script = '''
     tell application "System Events"
@@ -233,7 +231,7 @@ def _list_windows_darwin() -> List[dict]:
         return []
 
 
-def _list_windows_linux() -> List[dict]:
+def _list_windows_linux() -> list[dict]:
     """List visible windows on Linux using wmctrl -lG."""
     try:
         result = subprocess.run(
@@ -290,7 +288,7 @@ def _focus_window_win32(title: str, action: str) -> dict:
 
     target_hwnd = None
     target_title = None
-    title_lower = title.lower()
+    title.lower()
 
     # Collect all visible windows so we can use find_matching_window()
     # which supports both title substring and process-name fallback.
@@ -336,7 +334,7 @@ def _focus_window_win32(title: str, action: str) -> dict:
                 break
 
     if target_hwnd is None:
-        available = match.get("available", [])
+        match.get("available", [])
         return {"success": False, "error": f"No window matching '{title}' found"}
 
     if action == "focus":
@@ -500,7 +498,7 @@ def _focus_window_linux(title: str, action: str) -> dict:
 # Core functions
 # ------------------------------------------------------------------
 
-def do_list_windows() -> List[dict]:
+def do_list_windows() -> list[dict]:
     """Enumerate visible windows with geometry.
 
     Returns a list of dicts, each with keys:
@@ -543,7 +541,7 @@ def do_focus_window(title: str, action: str = "focus") -> dict:
         return _focus_window_linux(title, action)
 
 
-def do_launch_app(path: str, args: Optional[str] = None) -> dict:
+def do_launch_app(path: str, args: str | None = None) -> dict:
     """Launch an application at *path* with optional *args*.
 
     Parameters
@@ -597,7 +595,7 @@ def _split_args(args: str, *, windows: bool) -> list:
     return [part.strip('"') for part in shlex.split(args, posix=False)]
 
 
-def _windows_app_id(path: str) -> Optional[str]:
+def _windows_app_id(path: str) -> str | None:
     """Return a Start-menu AppID when *path* names one explicitly.
 
     Accepts ``shell:AppsFolder\\<AppID>`` or a bare packaged AppID such as
@@ -626,7 +624,7 @@ def _start_apps() -> list:
     return data if isinstance(data, list) else [data]
 
 
-def _find_start_app(name: str) -> Optional[str]:
+def _find_start_app(name: str) -> str | None:
     """Resolve an installed app by display name, preferring native packages.
 
     Packaged apps (``Pkg!App``) win over browser shortcuts (``Brave._crx_...``)
@@ -668,7 +666,7 @@ def register(server) -> int:
     Returns the number of tools registered (3).
     """
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def list_windows() -> str:
@@ -698,7 +696,7 @@ def register(server) -> int:
                 timeout=5.0,
             )
         except ActionTimeoutError:
-            return f"Window operation timed out — the app may be unresponsive."
+            return "Window operation timed out — the app may be unresponsive."
         if result["success"]:
             return f"{result['action'].capitalize()}ed window \"{result['window']}\"."
         return f"Failed: {result['error']}"
