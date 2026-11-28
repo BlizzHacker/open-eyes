@@ -10,29 +10,28 @@ Provides three MCP tools:
     click_in_region - find text within a screen region + click it
 """
 
-import os
+import json
+import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+import tempfile
+from threading import BoundedSemaphore
 
 from PIL import Image, ImageOps
 
 from openowl.tools.input_tools import do_click
 
-_OCR_MAX_DIM = 4096
-
-# Shared thread pool for parallel OCR passes (2 threads: normal + inverted)
-_ocr_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ocr")
+_OCR_TIMEOUT = 25.0
+_ocr_slot = BoundedSemaphore(1)
 
 
-def _get_window_rect(window_title: str) -> Optional[dict]:
+def _get_window_rect(window_title: str) -> dict | None:
     """Get a window's bounding rect for region-scoped OCR.
 
     Uses find_matching_window() for shared matching logic.
     Returns {"x": int, "y": int, "w": int, "h": int} or None if not found.
     Clamps negative coordinates to 0 (common for maximized windows).
     """
-    from openowl.tools.windows import find_matching_window, do_list_windows
+    from openowl.tools.windows import do_list_windows, find_matching_window
     all_windows = do_list_windows()
     result = find_matching_window(window_title, all_windows)
     if result["window"] is None:
@@ -44,115 +43,6 @@ def _get_window_rect(window_title: str) -> Optional[dict]:
         "w": win["width"],
         "h": win["height"],
     }
-
-# ---------------------------------------------------------------------------
-# RapidOCR backend (required dependency)
-# ---------------------------------------------------------------------------
-_rapid_engine = None
-
-
-def _get_rapid_engine():
-    """Return the RapidOCR engine instance.
-
-    Raises ImportError if rapidocr-onnxruntime is not installed.
-    This is a required dependency -- callers should not swallow this error.
-    """
-    global _rapid_engine
-    if _rapid_engine is not None:
-        return _rapid_engine
-    from rapidocr_onnxruntime import RapidOCR
-    _rapid_engine = RapidOCR()
-    print("[ocr] Using RapidOCR engine", file=sys.stderr)
-    return _rapid_engine
-
-
-def _rapid_ocr_on_array(arr, scale_factor: float = 1.0) -> list[dict]:
-    """Run RapidOCR on a numpy array and return word dicts.
-
-    Accepts a pre-loaded numpy array to avoid redundant disk I/O.
-    scale_factor indicates if the array was downscaled (< 1.0 means coords
-    need to be scaled back up to original resolution).
-    """
-    engine = _get_rapid_engine()
-
-    try:
-        results, _elapse = engine(arr)
-    except Exception:
-        return []
-
-    if not results:
-        return []
-
-    # Convert line-level results to word-level dicts
-    words = []
-    min_confidence = 0.3
-    for box_points, text, confidence in results:
-        if confidence < min_confidence:
-            continue
-        xs = [p[0] for p in box_points]
-        ys = [p[1] for p in box_points]
-        line_x = round(min(xs))
-        line_y = round(min(ys))
-        line_w = round(max(xs) - min(xs))
-        line_h = round(max(ys) - min(ys))
-
-        parts = text.split()
-        if not parts:
-            continue
-        if len(parts) == 1:
-            words.append({
-                "text": text.strip(),
-                "x": line_x, "y": line_y,
-                "width": line_w, "height": line_h,
-            })
-        else:
-            total_chars = sum(len(p) for p in parts)
-            if total_chars == 0:
-                continue
-            cursor_x = line_x
-            for part in parts:
-                frac = len(part) / total_chars
-                part_w = round(line_w * frac)
-                words.append({
-                    "text": part,
-                    "x": cursor_x, "y": line_y,
-                    "width": part_w, "height": line_h,
-                })
-                cursor_x += part_w
-
-    # Rescale coordinates back to original resolution
-    if scale_factor < 1.0:
-        inv = 1.0 / scale_factor
-        for item in words:
-            item["x"] = round(item["x"] * inv)
-            item["y"] = round(item["y"] * inv)
-            item["width"] = round(item["width"] * inv)
-            item["height"] = round(item["height"] * inv)
-
-    return words
-
-
-def _rapid_ocr_on_image(image_path: str) -> list[dict]:
-    """Run RapidOCR on an image file. Delegates to _rapid_ocr_on_array."""
-    import numpy as np
-
-    scale_factor = 1.0
-    try:
-        img = Image.open(image_path)
-        w, h = img.size
-        if max(w, h) > _OCR_MAX_DIM:
-            scale_factor = _OCR_MAX_DIM / max(w, h)
-            new_w = round(w * scale_factor)
-            new_h = round(h * scale_factor)
-            img = img.resize((new_w, new_h), Image.LANCZOS)
-    except Exception:
-        scale_factor = 1.0
-        img = Image.open(image_path)
-
-    arr = np.array(img)
-    img.close()
-    return _rapid_ocr_on_array(arr, scale_factor)
-
 
 def _deduplicate_words(words: list[dict], tolerance: int = 5) -> list[dict]:
     """Remove duplicate OCR words (same text at similar coordinates)."""
@@ -170,73 +60,39 @@ def _deduplicate_words(words: list[dict], tolerance: int = 5) -> list[dict]:
     return seen
 
 
-def _run_ocr(image_path: Optional[str] = None, invert: bool = False) -> list[dict]:
-    """Run OCR on a screenshot. Dispatches to the best available engine.
-
-    Optionally invert the image first (for dark backgrounds).
-    In-memory inversion avoids temp file disk I/O.
-    """
-    if image_path is None:
-        from openowl.tools.screenshot import capture_screenshot
-        shot = capture_screenshot()
-        image_path = shot["path"]
-
-    if invert:
-        try:
-            import tempfile
-            img = Image.open(image_path).convert("RGB")
-            inverted = ImageOps.invert(img)
-
-            # Downscale guard (same as normal path)
-            w, h = inverted.size
-            if max(w, h) > _OCR_MAX_DIM:
-                scale = _OCR_MAX_DIM / max(w, h)
-                inverted = inverted.resize(
-                    (round(w * scale), round(h * scale)),
-                    Image.LANCZOS,
-                )
-
-            # Save to temp file and run through the normal OCR engine
-            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-            inverted.save(tmp, format="PNG")
-            tmp.close()
-            inverted.close()
-            img.close()
-            result = _run_ocr_engine(tmp.name)
-            os.unlink(tmp.name)
-            return result
-        except Exception:
-            return []
-
-    return _run_ocr_engine(image_path)
-
-
-def _run_ocr_engine(image_path: str) -> list[dict]:
-    """Dispatch to Vision (macOS) or RapidOCR (Windows).
-
-    macOS uses Apple Vision via PyObjC — no numpy needed.
-    Windows uses RapidOCR which requires numpy (installed via venv).
-    """
-    try:
-        from openowl.owl_platform import run_ocr_native
-        result = run_ocr_native(image_path)
-        if result:
-            return result
-    except (ImportError, Exception):
-        pass
-    # RapidOCR fallback (Windows only — needs numpy)
-    if sys.platform != "darwin":
-        return _rapid_ocr_on_image(image_path)
-    return []
-
-
 def _run_ocr_parallel(image_path: str) -> tuple[list[dict], list[dict]]:
-    """Run normal and inverted OCR in parallel. Returns (normal_words, inverted_words)."""
-    future_normal = _ocr_pool.submit(_run_ocr, image_path, False)
-    future_inverted = _ocr_pool.submit(_run_ocr, image_path, True)
-    normal_words = future_normal.result()
-    inv_words = future_inverted.result()
-    return normal_words, inv_words
+    """Return normal and inverted words without keeping an OCR engine resident."""
+    if sys.platform == "darwin":
+        from openowl.owl_platform import run_ocr_native
+
+        normal = run_ocr_native(image_path) or []
+        with Image.open(image_path) as source:
+            inverted = ImageOps.invert(source.convert("RGB"))
+        with tempfile.TemporaryDirectory(prefix="open-eyes-ocr-") as directory:
+            inverted_path = f"{directory}/inverted.png"
+            inverted.save(inverted_path)
+            return normal, run_ocr_native(inverted_path) or []
+
+    if not _ocr_slot.acquire(blocking=False):
+        raise RuntimeError("OCR is busy. Retry once the current scan finishes.")
+    try:
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+        result = subprocess.run(
+            [sys.executable, "-m", "openowl.tools.ocr_worker", image_path],
+            capture_output=True,
+            timeout=_OCR_TIMEOUT,
+            creationflags=flags,
+            check=False,
+        )
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            raise RuntimeError(detail[-1] if detail else "The OCR worker exited unsuccessfully.")
+        normal, inverted = json.loads(result.stdout)
+        return normal, inverted
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"OCR worker exceeded {_OCR_TIMEOUT:g} seconds.") from exc
+    finally:
+        _ocr_slot.release()
 
 
 def _merge_words(words: list[dict]) -> dict:
@@ -325,7 +181,7 @@ def _capture_image_path() -> str:
     return capture_screenshot()["path"]
 
 
-def _score_content_area(match: dict, window_rect: Optional[dict]) -> float:
+def _score_content_area(match: dict, window_rect: dict | None) -> float:
     """Score an OCR match — lower is better (more likely content area).
 
     Penalises:
@@ -361,12 +217,12 @@ def _score_content_area(match: dict, window_rect: Optional[dict]) -> float:
 def do_find_text(
     query: str,
     case_sensitive: bool = False,
-    image_path: Optional[str] = None,
-    window_title: Optional[str] = None,
+    image_path: str | None = None,
+    window_title: str | None = None,
     prefer_content: bool = True,
-    near_y: Optional[int] = None,
+    near_y: int | None = None,
 ) -> dict:
-    """Find text on screen via OCR. Retries with inverted image if query not found.
+    """Find text on screen using normal and inverted OCR passes.
 
     When window_title is provided, OCR is scoped to that window's region and
     coordinates are offset back to screen-absolute.
@@ -414,7 +270,7 @@ def do_find_text(
     if image_path is None:
         image_path = _capture_image_path()
 
-    # Run normal and inverted OCR in parallel
+    # Use one worker for both image variants.
     words, inv_words = _run_ocr_parallel(image_path)
 
     # Offset word coordinates from region-relative to screen-absolute before searching.
@@ -469,9 +325,9 @@ def do_click_text(
     query: str,
     occurrence: int = 1,
     case_sensitive: bool = False,
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     prefer_content: bool = True,
-    near_y: Optional[int] = None,
+    near_y: int | None = None,
 ) -> dict:
     """Find text on screen and click the Nth occurrence.
 
@@ -543,7 +399,7 @@ def do_click_in_region(
     query: str,
     region: str = "center",
     case_sensitive: bool = False,
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
 ) -> dict:
     """Find text within a screen region and click it.
 
@@ -584,7 +440,7 @@ def do_click_in_region(
     # Capture just the region
     shot = capture_screenshot(region=rect)
 
-    # Run OCR on the region screenshot (parallel normal + inverted)
+    # Run both OCR passes on the region screenshot.
     words, inv_words = _run_ocr_parallel(shot["path"])
     if inv_words:
         words = _deduplicate_words(words + inv_words)
@@ -631,9 +487,10 @@ def do_click_in_region(
 def register(server) -> int:
     """Register find_text, click_text, and click_in_region tools."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def find_text(
@@ -663,10 +520,10 @@ def register(server) -> int:
                 lambda: do_find_text(search, case_sensitive=case_sensitive,
                                      window_title=window_title or None,
                                      near_y=near_y if near_y > 0 else None),
-                timeout=20.0,
+                timeout=30.0,
             )
         except ActionTimeoutError:
-            return f"Timed out after 20s running OCR for '{query}'."
+            return f"Timed out after 30s running OCR for '{query}'."
 
         # Surface window scope warning if present
         warning = ""
@@ -714,10 +571,10 @@ def register(server) -> int:
                                       case_sensitive=case_sensitive,
                                       window_title=window_title or None,
                                       near_y=near_y if near_y > 0 else None),
-                timeout=20.0,
+                timeout=30.0,
             )
         except ActionTimeoutError:
-            return f"Timed out after 20s running OCR click for '{query}'."
+            return f"Timed out after 30s running OCR click for '{query}'."
 
         if not result["success"]:
             return f"Failed: {result['error']}"
@@ -771,10 +628,10 @@ def register(server) -> int:
                     case_sensitive=case_sensitive,
                     window_title=window_title or None,
                 ),
-                timeout=20.0,
+                timeout=30.0,
             )
         except ActionTimeoutError:
-            return f"Timed out after 20s running regional OCR click for '{query}'."
+            return f"Timed out after 30s running regional OCR click for '{query}'."
 
         if not result["success"]:
             return f"Failed: {result['error']}"

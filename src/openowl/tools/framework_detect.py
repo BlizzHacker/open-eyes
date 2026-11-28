@@ -16,9 +16,8 @@ title search) and _get_loaded_dlls (EnumProcessModulesEx).
 
 import platform
 import sys
-from typing import Optional
 
-from openowl.tools.window_classify import _get_class_name, _get_process_name, _get_foreground_hwnd
+from openowl.tools.window_classify import _get_class_name, _get_foreground_hwnd, _get_process_name
 
 # ---------------------------------------------------------------------------
 # Detection data
@@ -163,7 +162,7 @@ _FRAMEWORK_INFO: dict[str, tuple[str, list[str]]] = {
 # Win32 helpers
 # ---------------------------------------------------------------------------
 
-def _get_hwnd_for_window(window_title: Optional[str] = None) -> int:
+def _get_hwnd_for_window(window_title: str | None = None) -> int:
     """Get window handle by title search, or foreground window if title is None.
 
     Uses EnumWindows to find the first visible window whose title contains
@@ -256,7 +255,7 @@ def _get_loaded_dlls(hwnd: int) -> list[str]:
 # Core detection
 # ---------------------------------------------------------------------------
 
-def do_detect_framework(window_title: Optional[str] = None) -> dict:
+def do_detect_framework(window_title: str | None = None) -> dict:
     """Detect the UI framework of a window.
 
     Args:

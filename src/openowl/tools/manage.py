@@ -14,7 +14,6 @@ MCP registration:
 
 import pyperclip
 
-
 # ------------------------------------------------------------------
 # Helper / validation functions
 # ------------------------------------------------------------------
@@ -71,7 +70,7 @@ def register(server) -> int:
     Returns the number of tools registered (2).
     """
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def clipboard(action: str, text: str = "") -> str:

@@ -7,10 +7,8 @@ Reduces round-trips for common data entry sequences like click-type-enter.
 """
 
 import time
-from typing import List
 
-from openowl.tools.input_tools import do_click, do_type_text, do_send_keys, do_scroll
-
+from openowl.tools.input_tools import do_click, do_scroll, do_send_keys, do_type_text
 
 _ACTION_HANDLERS = {
     "click": lambda a: do_click(
@@ -41,7 +39,7 @@ _REQUIRED_FIELDS = {
 }
 
 
-def do_batch_actions(actions: List[dict]) -> dict:
+def do_batch_actions(actions: list[dict]) -> dict:
     """Execute a sequence of actions.
 
     Returns dict with 'success', 'executed' count, and 'summary'.
@@ -92,8 +90,10 @@ def do_batch_actions(actions: List[dict]) -> dict:
 def register(server) -> int:
     """Register the *batch_actions* tool on *server*."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def batch_actions(actions: list[dict]) -> list:

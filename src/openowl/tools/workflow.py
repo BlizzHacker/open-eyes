@@ -10,9 +10,6 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass, field, asdict
-from typing import Optional
-
 
 _OPENOWL_DATA = os.path.join(os.path.expanduser("~"), ".openowl")
 _WORKFLOWS_DIR = os.path.join(_OPENOWL_DATA, "workflows")
@@ -111,7 +108,7 @@ def list_workflows() -> list[dict]:
     return workflows
 
 
-def load_workflow(name: str) -> Optional[dict]:
+def load_workflow(name: str) -> dict | None:
     """Load a workflow by name."""
     if not os.path.exists(_WORKFLOWS_DIR):
         return None
@@ -135,7 +132,7 @@ def load_workflow(name: str) -> Optional[dict]:
         return None
 
 
-def replay_workflow(name: str, speed: float = 1.0, replacements: Optional[dict] = None) -> dict:
+def replay_workflow(name: str, speed: float = 1.0, replacements: dict | None = None) -> dict:
     """Replay a saved workflow.
 
     Args:
@@ -144,8 +141,7 @@ def replay_workflow(name: str, speed: float = 1.0, replacements: Optional[dict] 
         replacements: Dict of text replacements for type_text steps.
                       e.g. {"old_email@test.com": "new_email@test.com"}
     """
-    from openowl.tools.input_tools import do_click, do_type_text, do_send_keys, do_scroll
-    from openowl.tools.screenshot import capture_screenshot
+    from openowl.tools.input_tools import do_click, do_scroll, do_send_keys, do_type_text
 
     workflow = load_workflow(name)
     if not workflow:
@@ -236,8 +232,10 @@ def delete_workflow(name: str) -> dict:
 def register(server) -> int:
     """Register workflow tools."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def record_workflow(action: str, name: str = "") -> str:
@@ -286,7 +284,7 @@ def register(server) -> int:
                 timeout=120.0,
             )
         except ActionTimeoutError:
-            return f"Workflow replay timed out after 120s."
+            return "Workflow replay timed out after 120s."
 
         if not result["success"]:
             return f"Error: {result['error']}"

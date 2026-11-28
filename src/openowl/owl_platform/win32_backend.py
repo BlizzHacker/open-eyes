@@ -8,7 +8,6 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes
 import os
-import sys
 
 __all__ = [
     "get_dpi_scale",
@@ -226,7 +225,6 @@ def focus_window_native(title: str, action: str) -> dict:
     SW_MINIMIZE = 6
     SW_MAXIMIZE = 3
     SW_RESTORE = 9
-    SW_SHOW = 5
 
     all_hwnds = []  # list of (hwnd, {"title": ..., "process_name": ...})
 
@@ -376,10 +374,11 @@ def run_ocr_native(image_path: str) -> list[dict]:
     """
     try:
         import asyncio
-        import winsdk.windows.media.ocr as wocr
+
         import winsdk.windows.graphics.imaging as wgi
+        import winsdk.windows.media.ocr as wocr
         import winsdk.windows.storage as wstorage
-        import winsdk.windows.storage.streams as wstreams
+        import winsdk.windows.storage.streams as wstreams  # noqa: F401 - availability check
     except ImportError:
         return []
 
@@ -639,7 +638,7 @@ def find_host_terminal_hwnd() -> int | None:
                 return True
             length = user32.GetWindowTextLengthW(hwnd)
             if length > 0:
-                found_hwnd[0] = hwnd
+                found_hwnd[0] = hwnd  # noqa: B023 - callback runs synchronously in this iteration
                 return False
             return True
 

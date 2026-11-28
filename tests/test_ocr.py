@@ -50,18 +50,18 @@ class TestContentAreaScoring:
         window_rect = {"x": 0, "y": 0, "w": 1280, "h": 800}
 
         # Mock OCR, window rect lookup, and screenshot capture
-        with patch("openowl.tools.ocr._run_ocr") as mock_ocr, \
+        with patch("openowl.tools.ocr._run_ocr_parallel") as mock_ocr, \
              patch("openowl.tools.ocr._get_window_rect", return_value=window_rect), \
              patch("openowl.tools.screenshot.capture_screenshot", return_value={"path": "/fake.png", "image": "", "width": 1280, "height": 800}), \
              patch("openowl.tools.target_window.get_target", return_value="MyApp"):
 
-            mock_ocr.return_value = [
+            mock_ocr.return_value = ([
                 # Chrome area (y=50, within top 150px -> +200 penalty)
                 {"text": "Issues", "x": 400, "y": 50, "width": 60, "height": 16},
                 # Content area (y=400, no penalties)
                 {"text": "Issues", "x": 400, "y": 400, "width": 60, "height": 16},
                 {"text": "other", "x": 100, "y": 100, "width": 40, "height": 16},
-            ]
+            ], [])
 
             from openowl.tools.ocr import do_find_text
             result = do_find_text("Issues", prefer_content=True, window_title="MyApp")
@@ -75,13 +75,13 @@ class TestContentAreaScoring:
         """When prefer_content=False, matches stay in (y, x) order."""
         from unittest.mock import patch
 
-        with patch("openowl.tools.ocr._run_ocr") as mock_ocr, \
+        with patch("openowl.tools.ocr._run_ocr_parallel") as mock_ocr, \
              patch("openowl.tools.ocr._capture_image_path", return_value="/fake.png"), \
              patch("openowl.tools.target_window.get_target", return_value=None):
-            mock_ocr.return_value = [
+            mock_ocr.return_value = ([
                 {"text": "Issues", "x": 400, "y": 50, "width": 60, "height": 16},
                 {"text": "Issues", "x": 400, "y": 400, "width": 60, "height": 16},
-            ]
+            ], [])
 
             from openowl.tools.ocr import do_find_text
             result = do_find_text("Issues", prefer_content=False, window_title=None)

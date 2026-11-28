@@ -59,7 +59,7 @@ def _set_reg_elevated(name: str, value: int) -> dict:
         f'/v {name} /t REG_DWORD /d {value} /f'
     )
     try:
-        result = subprocess.run(
+        subprocess.run(
             [
                 "powershell", "-NoProfile", "-Command",
                 f'Start-Process cmd -Verb RunAs -Wait -WindowStyle Hidden '
@@ -90,7 +90,7 @@ def _set_multiple_elevated(changes: dict[str, int]) -> dict:
         )
     combined = " && ".join(cmds)
     try:
-        result = subprocess.run(
+        subprocess.run(
             [
                 "powershell", "-NoProfile", "-Command",
                 f'Start-Process cmd -Verb RunAs -Wait -WindowStyle Hidden '

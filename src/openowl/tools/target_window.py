@@ -11,9 +11,8 @@ Provides two MCP tools:
 """
 
 import sys
-from typing import Optional
 
-_target_window: Optional[str] = None
+_target_window: str | None = None
 
 
 def _find_ancestor_window() -> bool:
@@ -71,7 +70,6 @@ def _find_ancestor_window_win32() -> bool:
             if pid in pid_to_hwnd:
                 hwnd = pid_to_hwnd[pid]
                 # Focus this window
-                from openowl.tools.windows import do_focus_window
                 SetForegroundWindow = user32.SetForegroundWindow
                 ShowWindow = user32.ShowWindow
                 BringWindowToTop = user32.BringWindowToTop
@@ -86,7 +84,10 @@ def _find_ancestor_window_win32() -> bool:
                 if fg_tid != our_tid:
                     AttachThreadInput(our_tid, fg_tid, True)
 
-                ShowWindow(hwnd, 9)  # SW_RESTORE
+                # Only un-minimize: SW_RESTORE on a snapped/maximized window
+                # moves it to its old floating position and wrecks the layout.
+                if user32.IsIconic(hwnd):
+                    ShowWindow(hwnd, 9)  # SW_RESTORE
                 BringWindowToTop(hwnd)
                 SetForegroundWindow(hwnd)
 
@@ -177,7 +178,7 @@ def _find_ancestor_window_darwin() -> bool:
                 continue
 
             # Try to activate this app via AppleScript
-            app_name = os.path.basename(comm)
+            os.path.basename(comm)
             activate = subprocess.run(
                 ["osascript", "-e",
                  f'tell application "System Events" to set frontmost '
@@ -226,7 +227,7 @@ def _refocus_host_terminal() -> None:
         pass
 
 
-def set_target(title: Optional[str]) -> None:
+def set_target(title: str | None) -> None:
     """Set (or clear) the target window for auto-focus."""
     global _target_window
     was_set = _target_window is not None
@@ -241,7 +242,7 @@ def set_target(title: Optional[str]) -> None:
             _refocus_host_terminal()
 
 
-def get_target() -> Optional[str]:
+def get_target() -> str | None:
     """Return the current target window title, or ``None``."""
     return _target_window
 

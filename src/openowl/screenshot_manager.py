@@ -1,9 +1,8 @@
 """Manages screenshot file lifecycle with a rolling cap."""
 
 import os
-import time
 import threading
-from typing import Dict, List
+import time
 
 
 class ScreenshotManager:
@@ -20,7 +19,6 @@ class ScreenshotManager:
         self._max_screenshots = max_screenshots
         self._seq = 0
         self._lock = threading.Lock()
-        os.makedirs(directory, exist_ok=True)
 
     # ------------------------------------------------------------------
     # Public API
@@ -34,6 +32,7 @@ class ScreenshotManager:
         Returns the absolute path to the saved file.
         """
         with self._lock:
+            os.makedirs(self._directory, exist_ok=True)
             timestamp_ms = int(time.time() * 1000)
             self._seq += 1
             filename = f"owl_{timestamp_ms}_{self._seq}.png"
@@ -45,13 +44,17 @@ class ScreenshotManager:
             self._enforce_cap()
             return path
 
-    def list_screenshots(self) -> List[Dict]:
+    def list_screenshots(self) -> list[dict]:
         """Return metadata for every screenshot, sorted newest-first.
 
         Each entry is a dict with keys: ``path``, ``name``, ``created``, ``size``.
         """
-        entries: List[Dict] = []
-        for name in os.listdir(self._directory):
+        entries: list[dict] = []
+        try:
+            names = os.listdir(self._directory)
+        except FileNotFoundError:
+            return entries
+        for name in names:
             if not name.endswith(".png"):
                 continue
             full = os.path.join(self._directory, name)

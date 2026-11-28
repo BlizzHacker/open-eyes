@@ -12,21 +12,20 @@ code change produced the expected visual result.
 import base64
 import io
 import time
-from typing import Optional
 
 from PIL import Image, ImageChops, ImageDraw
 
 from openowl.tools.screenshot import (
-    capture_screenshot,
     _b64_to_image,
     _build_region,
+    capture_screenshot,
 )
 
 # ------------------------------------------------------------------
 # Module state
 # ------------------------------------------------------------------
 
-_baseline: Optional[dict] = None  # {b64, width, height, monitor, region, timestamp}
+_baseline: dict | None = None  # {b64, width, height, monitor, region, timestamp}
 
 
 # ------------------------------------------------------------------
@@ -143,7 +142,8 @@ def register(server) -> int:
     Returns the number of tools registered (2).
     """
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def screenshot_baseline(

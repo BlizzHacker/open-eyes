@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import subprocess
 import sys
 import tempfile
+import time
 
 from mcp.server.fastmcp import FastMCP
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse
 
 from openowl import __version__
@@ -18,19 +19,57 @@ from openowl.ops import INSTRUCTIONS, parse_profiles, register_ops
 _VERSION = __version__
 
 
-class _BearerTokenMiddleware(BaseHTTPMiddleware):
-    """Protect remote HTTP MCP calls with a shared bearer token."""
+class _RequestActivity:
+    def __init__(self) -> None:
+        self.last_activity = time.monotonic()
+        self.active = 0
 
-    def __init__(self, app, token: str) -> None:
-        super().__init__(app)
-        self._expected = f"Bearer {token}"
+    def expired(self, idle_timeout: float) -> bool:
+        return self.active == 0 and time.monotonic() - self.last_activity >= idle_timeout
 
-    async def dispatch(self, request, call_next):
-        if request.url.path == "/mcp" and not hmac.compare_digest(
-            request.headers.get("authorization", ""), self._expected
-        ):
-            return PlainTextResponse("Unauthorized", status_code=401)
-        return await call_next(request)
+
+class _BearerTokenMiddleware:
+    """Authenticate MCP requests and track authenticated interaction."""
+
+    def __init__(self, app, token: str, activity: _RequestActivity) -> None:
+        self.app = app
+        self.expected = f"Bearer {token}".encode()
+        self.activity = activity
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/mcp":
+            await self.app(scope, receive, send)
+            return
+        auth = [value for name, value in scope["headers"] if name == b"authorization"]
+        if len(auth) != 1 or not hmac.compare_digest(auth[0], self.expected):
+            await PlainTextResponse("Unauthorized", status_code=401)(scope, receive, send)
+            return
+
+        # A client may hold the notification stream (GET) open while idle.
+        if scope["method"] == "GET":
+            await self.app(scope, receive, send)
+            return
+        self.activity.active += 1
+        self.activity.last_activity = time.monotonic()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.activity.active -= 1
+            self.activity.last_activity = time.monotonic()
+
+
+async def _serve_until_idle(server, activity: _RequestActivity, idle_timeout: float) -> None:
+    async def watch():
+        while not activity.expired(idle_timeout):
+            await asyncio.sleep(min(1, idle_timeout))
+        server.should_exit = True
+
+    monitor = asyncio.create_task(watch())
+    try:
+        await server.serve()
+    finally:
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
 
 
 def _macos_preflight_permissions() -> None:
@@ -99,7 +138,9 @@ def _register_desktop(mcp: FastMCP) -> None:
         workflow,
     )
 
-    screenshot_dir = os.path.join(tempfile.gettempdir(), "openowl_screenshots")
+    screenshot_dir = os.environ.get("OPEN_EYES_SCREENSHOT_DIR") or os.path.join(
+        tempfile.gettempdir(), "openowl_screenshots"
+    )
     screenshot.screenshot_manager = ScreenshotManager(screenshot_dir)
 
     for module in (
@@ -141,7 +182,7 @@ _USAGE = """\
 usage: open-eyes [command]
 
   (no command)      run the MCP server over stdio
-  serve-http        run the MCP server over token-protected Streamable HTTP
+  serve-http        run token-protected Streamable HTTP (optional --idle-timeout SECONDS)
   doctor            check the ops config, SSH hosts, Proxmox and services
   init-config       write an example ops config to the default location
   version           print the version
@@ -176,7 +217,13 @@ def main() -> None:
         parser.add_argument("--host", default=os.environ.get("OPEN_EYES_HOST", "127.0.0.1"))
         parser.add_argument("--port", type=int, default=int(os.environ.get("OPEN_EYES_PORT", "8766")))
         parser.add_argument("--profiles", default=os.environ.get("OPEN_EYES_PROFILES", ""))
+        parser.add_argument(
+            "--idle-timeout", type=int, default=0, metavar="SECONDS",
+            help="Stop after this many idle seconds (0 leaves the listener running).",
+        )
         args = parser.parse_args(sys.argv[2:])
+        if args.idle_timeout < 0:
+            parser.error("--idle-timeout must be zero or positive.")
         token = os.environ.get("OPEN_EYES_TOKEN", "")
         if len(token) < 32:
             parser.error("Set OPEN_EYES_TOKEN to a random value at least 32 characters long.")
@@ -184,8 +231,17 @@ def main() -> None:
 
         _apply_remote_mode()
         app = _build_server(parse_profiles(args.profiles)).streamable_http_app()
-        app.add_middleware(_BearerTokenMiddleware, token=token)
-        uvicorn.run(app, host=args.host, port=args.port, log_level="warning", access_log=False)
+        activity = _RequestActivity()
+        app.add_middleware(_BearerTokenMiddleware, token=token, activity=activity)
+        config = uvicorn.Config(
+            app, host=args.host, port=args.port, log_level="warning", access_log=False,
+            timeout_graceful_shutdown=5 if args.idle_timeout else None,
+        )
+        server = uvicorn.Server(config)
+        if args.idle_timeout:
+            asyncio.run(_serve_until_idle(server, activity, args.idle_timeout))
+        else:
+            server.run()
         return
 
     if command:

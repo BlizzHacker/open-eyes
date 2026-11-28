@@ -14,11 +14,10 @@ MCP registration:
     register          - wire list_windows, focus_window, launch_app on a Server
 """
 
+import os
 import platform
-import subprocess
 import shlex
-from typing import List, Optional
-
+import subprocess
 
 # ------------------------------------------------------------------
 # Helpers
@@ -52,13 +51,20 @@ def validate_window_action(action: str) -> str:
 def get_foreground_title() -> str:
     """Return the title of the current foreground window.
 
-    Returns an empty string on non-Windows platforms or on failure.
+    Returns an empty string if the session cannot report an active window.
     """
     if get_platform() == "darwin":
         from openowl.owl_platform import get_foreground_title as _darwin_title
         return _darwin_title()
-    if get_platform() != "windows":
-        return ""
+    if get_platform() == "linux":
+        try:
+            completed = subprocess.run(
+                ["xdotool", "getactivewindow", "getwindowname"],
+                capture_output=True, text=True, timeout=1, check=True,
+            )
+            return completed.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
     import ctypes
     hwnd = ctypes.windll.user32.GetForegroundWindow()
     length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
@@ -128,7 +134,7 @@ def _get_process_name_win32(pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
-def _list_windows_win32() -> List[dict]:
+def _list_windows_win32() -> list[dict]:
     """List visible windows on Windows using Win32 EnumWindows via ctypes."""
     import ctypes
     import ctypes.wintypes
@@ -181,7 +187,7 @@ def _list_windows_win32() -> List[dict]:
     return windows
 
 
-def _list_windows_darwin() -> List[dict]:
+def _list_windows_darwin() -> list[dict]:
     """List visible windows on macOS using AppleScript."""
     script = '''
     tell application "System Events"
@@ -225,7 +231,7 @@ def _list_windows_darwin() -> List[dict]:
         return []
 
 
-def _list_windows_linux() -> List[dict]:
+def _list_windows_linux() -> list[dict]:
     """List visible windows on Linux using wmctrl -lG."""
     try:
         result = subprocess.run(
@@ -282,7 +288,7 @@ def _focus_window_win32(title: str, action: str) -> dict:
 
     target_hwnd = None
     target_title = None
-    title_lower = title.lower()
+    title.lower()
 
     # Collect all visible windows so we can use find_matching_window()
     # which supports both title substring and process-name fallback.
@@ -328,7 +334,7 @@ def _focus_window_win32(title: str, action: str) -> dict:
                 break
 
     if target_hwnd is None:
-        available = match.get("available", [])
+        match.get("available", [])
         return {"success": False, "error": f"No window matching '{title}' found"}
 
     if action == "focus":
@@ -352,9 +358,10 @@ def _focus_window_win32(title: str, action: str) -> dict:
         if fg_tid != our_tid:
             AttachThreadInput(our_tid, fg_tid, True)
 
-        # If the window is minimized, restore it first
-        SW_SHOW = 5
-        ShowWindow(target_hwnd, SW_RESTORE)
+        # Only un-minimize: SW_RESTORE on a snapped/maximized window moves it
+        # back to its old floating position and wrecks the user's layout.
+        if user32.IsIconic(target_hwnd):
+            ShowWindow(target_hwnd, SW_RESTORE)
         BringWindowToTop(target_hwnd)
         SetForegroundWindow(target_hwnd)
 
@@ -491,7 +498,7 @@ def _focus_window_linux(title: str, action: str) -> dict:
 # Core functions
 # ------------------------------------------------------------------
 
-def do_list_windows() -> List[dict]:
+def do_list_windows() -> list[dict]:
     """Enumerate visible windows with geometry.
 
     Returns a list of dicts, each with keys:
@@ -534,7 +541,7 @@ def do_focus_window(title: str, action: str = "focus") -> dict:
         return _focus_window_linux(title, action)
 
 
-def do_launch_app(path: str, args: Optional[str] = None) -> dict:
+def do_launch_app(path: str, args: str | None = None) -> dict:
     """Launch an application at *path* with optional *args*.
 
     Parameters
@@ -550,6 +557,11 @@ def do_launch_app(path: str, args: Optional[str] = None) -> dict:
         ``{"success": True, "pid": int}`` on success,
         ``{"success": False, "error": str}`` on failure.
     """
+    is_windows = get_platform() == "windows"
+    if is_windows:
+        app_id = _windows_app_id(path)
+        if app_id:
+            return _launch_windows_app_id(app_id)
     try:
         # macOS: .app bundles are directories, must use 'open' command
         if get_platform() == "darwin" and path.endswith(".app"):
@@ -560,11 +572,88 @@ def do_launch_app(path: str, args: Optional[str] = None) -> dict:
         else:
             cmd = [path]
             if args:
-                cmd.extend(shlex.split(args))
-        proc = subprocess.Popen(cmd)
+                # POSIX splitting eats Windows backslashes (C:\x -> C:x).
+                cmd.extend(_split_args(args, windows=is_windows))
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
         return {"success": True, "pid": proc.pid}
     except (FileNotFoundError, OSError) as exc:
+        if is_windows and not args:
+            app_id = _find_start_app(path)
+            if app_id:
+                return _launch_windows_app_id(app_id)
         return {"success": False, "error": str(exc)}
+
+
+APPS_FOLDER_PREFIX = "shell:appsfolder\\"
+
+
+def _split_args(args: str, *, windows: bool) -> list:
+    """Split an argument string; keep backslashes and strip quotes on Windows."""
+    if not windows:
+        return shlex.split(args)
+    return [part.strip('"') for part in shlex.split(args, posix=False)]
+
+
+def _windows_app_id(path: str) -> str | None:
+    """Return a Start-menu AppID when *path* names one explicitly.
+
+    Accepts ``shell:AppsFolder\\<AppID>`` or a bare packaged AppID such as
+    ``Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows``.
+    """
+    candidate = path.strip().strip('"')
+    if candidate.lower().startswith(APPS_FOLDER_PREFIX):
+        return candidate[len(APPS_FOLDER_PREFIX):]
+    if "!" in candidate and "\\" not in candidate and "/" not in candidate:
+        return candidate
+    return None
+
+
+def _start_apps() -> list:
+    """List installed Start-menu apps as ``[{"Name", "AppID"}]`` (Windows only)."""
+    import json
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+        capture_output=True, text=True, timeout=20,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+    data = json.loads(proc.stdout)
+    return data if isinstance(data, list) else [data]
+
+
+def _find_start_app(name: str) -> str | None:
+    """Resolve an installed app by display name, preferring native packages.
+
+    Packaged apps (``Pkg!App``) win over browser shortcuts (``Brave._crx_...``)
+    so "Chrome Remote Desktop" opens the installed app, not a browser tab.
+    """
+    try:
+        apps = _start_apps()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    wanted = name.strip().lower()
+    exact = [a for a in apps if str(a.get("Name", "")).lower() == wanted]
+    matches = exact or [a for a in apps if wanted in str(a.get("Name", "")).lower()]
+    if not matches:
+        return None
+
+    def rank(app: dict) -> tuple:
+        app_id = str(app.get("AppID", ""))
+        return ("!" not in app_id, "_crx_" in app_id, len(str(app.get("Name", ""))))
+
+    return str(sorted(matches, key=rank)[0]["AppID"])
+
+
+def _launch_windows_app_id(app_id: str) -> dict:
+    """Activate a Start-menu app (Store, MSIX, PWA) through the shell."""
+    try:
+        os.startfile(APPS_FOLDER_PREFIX + app_id)  # type: ignore[attr-defined]
+    except OSError as exc:
+        return {"success": False, "error": str(exc)}
+    return {"success": True, "pid": None, "app_id": app_id}
 
 
 # ------------------------------------------------------------------
@@ -577,7 +666,7 @@ def register(server) -> int:
     Returns the number of tools registered (3).
     """
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def list_windows() -> str:
@@ -607,7 +696,7 @@ def register(server) -> int:
                 timeout=5.0,
             )
         except ActionTimeoutError:
-            return f"Window operation timed out — the app may be unresponsive."
+            return "Window operation timed out — the app may be unresponsive."
         if result["success"]:
             return f"{result['action'].capitalize()}ed window \"{result['window']}\"."
         return f"Failed: {result['error']}"
@@ -617,11 +706,15 @@ def register(server) -> int:
         """Launch an application.
 
         Parameters:
-            path: Path or name of the executable to launch.
+            path: Executable path or name. On Windows also accepts an installed
+                app's display name ("Outlook", "Chrome Remote Desktop") or its
+                AppID / shell:AppsFolder\\AppID; native packages beat browser shortcuts.
             args: Space-separated arguments (default "").
         """
         result = do_launch_app(path, args=args if args else None)
         if result["success"]:
+            if result.get("app_id"):
+                return f"Launched {path} (app {result['app_id']})."
             return f"Launched {path}."
         return f"Could not launch {path} — {result['error']}"
 

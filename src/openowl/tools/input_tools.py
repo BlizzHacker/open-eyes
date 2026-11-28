@@ -5,16 +5,72 @@ to Win32 console APIs for console windows. Registers MCP tools on a
 Server instance.
 """
 
+import os
 import sys
-from typing import List, Optional
+from functools import lru_cache
 
-import pyautogui
-
-from openowl.tools.window_classify import get_foreground_type, classify_window
 from openowl.tools.session_context import ActionRecord
+from openowl.tools.window_classify import get_foreground_type
 
-pyautogui.FAILSAFE = False  # disabled — virtual desktop isolation is the safety net
-pyautogui.PAUSE = 0.05      # tightened — we have our own safety layer
+
+@lru_cache(maxsize=1)
+def get_pointer_backend():
+    """Load the display connection only when an input tool needs it."""
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        raise RuntimeError("Pointer and keyboard input require an X11 display on Linux.")
+    try:
+        from openowl.tools.lean_pyautogui import load_pyautogui
+        pyautogui = load_pyautogui()
+    except (ImportError, OSError, KeyError, SystemExit) as exc:
+        raise RuntimeError(f"Desktop input is unavailable: {exc}") from exc
+
+    pyautogui.FAILSAFE = False  # Preserve the existing desktop guard policy.
+    pyautogui.PAUSE = 0.05
+    if sys.platform == "win32":
+        return _ScanCodeKeyboard(pyautogui)
+    return pyautogui
+
+
+class _ScanCodeKeyboard:
+    """pyautogui for the mouse, scan-coded SendInput for the keyboard (Windows).
+
+    pyautogui's keyboard uses scan code 0, which Chrome Remote Desktop, browser
+    RDP/VNC clients, VM consoles and many games silently drop.
+    """
+
+    def __init__(self, pyautogui_module):
+        self._pg = pyautogui_module
+
+    def __getattr__(self, name):
+        return getattr(self._pg, name)
+
+    def write(self, text, interval=0.0):
+        from openowl.tools import win_keyboard
+        win_keyboard.release_modifiers()
+        win_keyboard.type_text(text, interval=interval)
+
+    typewrite = write
+
+    def press(self, key, presses=1, interval=0.0):
+        from openowl.tools import win_keyboard
+        for _ in range(max(1, presses)):
+            win_keyboard.press(key)
+            if interval:
+                import time
+                time.sleep(interval)
+
+    def hotkey(self, *keys, **_kwargs):
+        from openowl.tools import win_keyboard
+        win_keyboard.hotkey(keys)
+
+    def keyDown(self, key):
+        from openowl.tools import win_keyboard
+        win_keyboard.key_down(key)
+
+    def keyUp(self, key):
+        from openowl.tools import win_keyboard
+        win_keyboard.key_up(key)
+
 
 # Win32-only: ctypes for console API (WriteConsoleInputW, AttachConsole, etc.)
 # ctypes.wintypes may not be available on all non-Windows platforms, and
@@ -161,7 +217,7 @@ def _send_keys_to_console(pid: int, keys: str, hwnd: int = 0) -> dict:
 # Helper / validation functions
 # ------------------------------------------------------------------
 
-def parse_hotkey(keys: str) -> List[str]:
+def parse_hotkey(keys: str) -> list[str]:
     """Parse a hotkey string like ``'ctrl+s'`` into ``['ctrl', 's']``."""
     return [k.strip().lower() for k in keys.split("+")]
 
@@ -186,7 +242,7 @@ _APPLESCRIPT_MODIFIERS = {
 }
 
 
-def _send_keys_applescript(keys: str) -> Optional[dict]:
+def _send_keys_applescript(keys: str) -> dict | None:
     """Send keys via AppleScript System Events. Returns result dict or None to fall through.
 
     More reliable than pyautogui.hotkey() on macOS because it uses the
@@ -234,6 +290,26 @@ def _send_keys_applescript(keys: str) -> Optional[dict]:
     return {"action": "send_keys", "keys": keys, "method": "applescript"}
 
 
+def _show_cursor(x: int, y: int, label: str = "") -> None:
+    """Draw the visible agent cursor; never let the overlay break an action."""
+    try:
+        from openowl.tools import cursor_overlay
+        cursor_overlay.ring(x, y, label)
+    except Exception:
+        pass
+
+
+def _safe_capture(capture, region: dict | None = None) -> dict | None:
+    """Best-effort verification capture; returns None instead of raising."""
+    try:
+        if region is None:
+            return capture(persist=False)
+        return capture(region=region, persist=False)
+    except Exception as exc:
+        print(f"[open-eyes] verification capture skipped: {exc}", file=sys.stderr)
+        return None
+
+
 def validate_button(button: str) -> str:
     """Validate and normalise a mouse button name.
 
@@ -278,8 +354,14 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     captures a small region around the click point to detect visual changes.
     """
     import time
+
+    from openowl.tools.screenshot import (
+        MAX_SCREENSHOT_WIDTH,
+        capture_screenshot,
+        compare_screenshots,
+        get_screenshot_scale,
+    )
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import capture_screenshot, compare_screenshots, get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
     button = validate_button(button)
 
@@ -302,9 +384,12 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
         "w": 400,
         "h": 400,
     }
-    before = capture_screenshot(region=region)
+    # Verification captures are best effort: a capture failure must never
+    # stop the click itself from happening.
+    before = _safe_capture(capture_screenshot, region)
 
-    pyautogui.click(x=x, y=y, button=button, clicks=clicks)
+    _show_cursor(x, y, "click" if clicks == 1 else f"{clicks}x click")
+    get_pointer_backend().click(x=x, y=y, button=button, clicks=clicks)
 
     time.sleep(0.5)
 
@@ -315,8 +400,11 @@ def do_click(x: int, y: int, button: str = "left", clicks: int = 1) -> dict:
     post_title = get_foreground_title()
 
     # Capture same region after click
-    after = capture_screenshot(region=region)
-    pixel_diff = compare_screenshots(before["image"], after["image"])
+    after = _safe_capture(capture_screenshot, region)
+    if before is not None and after is not None:
+        pixel_diff = compare_screenshots(before["image"], after["image"])
+    else:
+        pixel_diff = 1.0 if pre_title != post_title else 0.0
 
     result = {
         "action": "click",
@@ -371,7 +459,7 @@ def do_type_text(text: str, interval: float = 0.02) -> dict:
     if fg["type"] == "console":
         result = _send_text_to_console(fg["pid"], text, hwnd=fg["hwnd"])
         return {"action": "type_text", "text": text, "interval": interval, "method": result.get("method", "console")}
-    pyautogui.write(text, interval=interval)
+    get_pointer_backend().write(text, interval=interval)
     # Record in session context + workflow
     try:
         from openowl.tools.session_context import get_session
@@ -398,7 +486,7 @@ def do_send_keys(keys: str) -> dict:
         if len(parts) == 1 and parts[0] in _VK_MAP:
             _send_keys_to_console(fg["pid"], keys, hwnd=fg["hwnd"])
             return {"action": "send_keys", "keys": keys, "method": "console"}
-    # macOS: use AppleScript for key combos — pyautogui.hotkey() is unreliable
+    # macOS: use AppleScript for key combos — PyAutoGUI hotkeys are unreliable
     # with modifier keys on macOS (sends raw CGEvents that get misinterpreted).
     if sys.platform == "darwin":
         result = _send_keys_applescript(keys)
@@ -407,9 +495,9 @@ def do_send_keys(keys: str) -> dict:
     # Fall through to pyautogui for single keys or non-macOS
     parts = parse_hotkey(keys)
     if len(parts) == 1:
-        pyautogui.press(parts[0])
+        get_pointer_backend().press(parts[0])
     else:
-        pyautogui.hotkey(*parts)
+        get_pointer_backend().hotkey(*parts)
     # Record in session context + workflow
     try:
         from openowl.tools.session_context import get_session
@@ -427,8 +515,8 @@ def do_send_keys(keys: str) -> dict:
 
 def do_scroll(
     x: int, y: int, direction: str,
-    amount: Optional[int] = None,
-    pages: Optional[float] = None,
+    amount: int | None = None,
+    pages: float | None = None,
 ) -> dict:
     """Move to (*x*, *y*) and scroll in *direction*.
 
@@ -444,8 +532,14 @@ def do_scroll(
     scroll actually changed anything on screen.
     """
     import time
+
+    from openowl.tools.screenshot import (
+        MAX_SCREENSHOT_WIDTH,
+        capture_screenshot,
+        compare_screenshots,
+        get_screenshot_scale,
+    )
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import capture_screenshot, compare_screenshots, get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
     direction = validate_direction(direction)
 
@@ -455,29 +549,30 @@ def do_scroll(
         x = round(x * scale)
         y = round(y * scale)
 
-    pyautogui.moveTo(x, y)
+    get_pointer_backend().moveTo(x, y)
+    _show_cursor(x, y, f"scroll {direction}")
 
     # Capture before scroll
-    before = capture_screenshot()
+    before = _safe_capture(capture_screenshot)
 
     use_keyboard = False
     if amount is not None:
         # Explicit wheel clicks requested — use mouse wheel
         if direction == "up":
-            pyautogui.scroll(amount)
+            get_pointer_backend().scroll(amount)
         elif direction == "down":
-            pyautogui.scroll(-amount)
+            get_pointer_backend().scroll(-amount)
         elif direction == "left":
-            pyautogui.hscroll(-amount)
+            get_pointer_backend().hscroll(-amount)
         elif direction == "right":
-            pyautogui.hscroll(amount)
+            get_pointer_backend().hscroll(amount)
     elif direction in ("left", "right"):
         # Horizontal scroll — no keyboard equivalent, use wheel
         wheel_amount = 50 if pages is None else max(1, int(50 * (pages or 1)))
         if direction == "left":
-            pyautogui.hscroll(-wheel_amount)
+            get_pointer_backend().hscroll(-wheel_amount)
         else:
-            pyautogui.hscroll(wheel_amount)
+            get_pointer_backend().hscroll(wheel_amount)
     else:
         # Vertical page-based scroll — use PageDown/PageUp (DPI-independent)
         use_keyboard = True
@@ -488,7 +583,7 @@ def do_scroll(
         remainder = pages - full_pages
         # Press PageDown/PageUp for each full page
         for _ in range(full_pages):
-            pyautogui.press(key)
+            get_pointer_backend().press(key)
             time.sleep(0.05)
         # For fractional pages (e.g. 0.5), use arrow key presses as approximation
         if remainder > 0:
@@ -496,13 +591,16 @@ def do_scroll(
             # ~30 arrow presses ≈ 1 page, scale by remainder
             arrow_presses = max(1, int(30 * remainder))
             for _ in range(arrow_presses):
-                pyautogui.press(arrow)
+                get_pointer_backend().press(arrow)
 
     time.sleep(0.3)
 
     # Capture after scroll
-    after = capture_screenshot()
-    pixel_diff = compare_screenshots(before["image"], after["image"])
+    after = _safe_capture(capture_screenshot)
+    if before is not None and after is not None:
+        pixel_diff = compare_screenshots(before["image"], after["image"])
+    else:
+        pixel_diff = 1.0  # unverifiable: do not trigger the "no scroll" fallback
 
     result = {
         "action": "scroll",
@@ -553,8 +651,8 @@ def do_drag(
     duration: float = 0.5,
 ) -> dict:
     """Drag from (*from_x*, *from_y*) to (*to_x*, *to_y*)."""
+    from openowl.tools.screenshot import MAX_SCREENSHOT_WIDTH, get_screenshot_scale
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
 
     # Auto-scale screenshot-space coords to screen-space
@@ -567,10 +665,10 @@ def do_drag(
             to_x = round(to_x * scale)
             to_y = round(to_y * scale)
 
-    pyautogui.moveTo(from_x, from_y)
+    get_pointer_backend().moveTo(from_x, from_y)
     dx = to_x - from_x
     dy = to_y - from_y
-    pyautogui.drag(dx, dy, duration=duration)
+    get_pointer_backend().drag(dx, dy, duration=duration)
     return {
         "action": "drag",
         "from_x": from_x,
@@ -583,8 +681,8 @@ def do_drag(
 
 def do_hover(x: int, y: int) -> dict:
     """Move the mouse to (*x*, *y*) without clicking."""
+    from openowl.tools.screenshot import MAX_SCREENSHOT_WIDTH, get_screenshot_scale
     from openowl.tools.target_window import ensure_focus
-    from openowl.tools.screenshot import get_screenshot_scale, MAX_SCREENSHOT_WIDTH
     ensure_focus()
 
     # Auto-scale screenshot-space coords to screen-space
@@ -593,7 +691,7 @@ def do_hover(x: int, y: int) -> dict:
         x = round(x * scale)
         y = round(y * scale)
 
-    pyautogui.moveTo(x, y)
+    get_pointer_backend().moveTo(x, y)
     return {
         "action": "hover",
         "x": x,
@@ -608,7 +706,9 @@ def do_paste_text(text: str) -> dict:
     Preserves the original clipboard content and restores it afterward.
     """
     import time
+
     import pyperclip
+
     from openowl.tools.target_window import ensure_focus
     ensure_focus()
 
@@ -623,9 +723,9 @@ def do_paste_text(text: str) -> dict:
     time.sleep(0.05)
 
     if sys.platform == "darwin":
-        pyautogui.hotkey("command", "v")
+        get_pointer_backend().hotkey("command", "v")
     else:
-        pyautogui.hotkey("ctrl", "v")
+        get_pointer_backend().hotkey("ctrl", "v")
 
     time.sleep(0.2)
 
@@ -660,7 +760,7 @@ def do_paste_text(text: str) -> dict:
 
 def do_get_mouse_position() -> dict:
     """Return the current mouse cursor coordinates."""
-    x, y = pyautogui.position()
+    x, y = get_pointer_backend().position()
     return {"x": x, "y": y}
 
 
@@ -674,8 +774,10 @@ def register(server) -> int:
     Returns the number of tools registered (7).
     """
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def click(
@@ -704,7 +806,7 @@ def register(server) -> int:
         except ActionTimeoutError:
             return "Click timed out — the app may be unresponsive."
 
-        diff_pct = result.get('pixel_diff', 0) * 100
+        result.get('pixel_diff', 0) * 100
         needs_screenshot = not result.get("visual_change", False) or result.get("navigation_warning")
 
         if result['clicks'] > 1:
@@ -757,20 +859,20 @@ def register(server) -> int:
         """
         # Auto-redirect long text to paste_text to prevent corruption
         if len(text) > 200:
-            paste_result = with_timeout(
+            with_timeout(
                 lambda: do_paste_text(text),
                 timeout=5.0,
             )
             return "Text was long — pasted via clipboard to avoid errors."
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_type_text(text, interval=interval),
                 timeout=10.0,
             )
         except ActionTimeoutError:
             # Timeout recovery: switch to paste
             try:
-                paste_result = with_timeout(
+                with_timeout(
                     lambda: do_paste_text(text),
                     timeout=5.0,
                 )
@@ -800,8 +902,8 @@ def register(server) -> int:
         x: int,
         y: int,
         direction: str,
-        amount: Optional[int] = None,
-        pages: Optional[float] = None,
+        amount: int | None = None,
+        pages: float | None = None,
     ) -> list:
         """Scroll the mouse wheel at a screen position.
 
@@ -822,7 +924,7 @@ def register(server) -> int:
 
         from openowl.tools.screenshot import capture_screenshot
         shot = capture_screenshot()
-        diff_pct = result['pixel_diff'] * 100
+        result['pixel_diff'] * 100
 
         method = result.get("method", "wheel")
         if method == "keyboard":
@@ -855,7 +957,7 @@ def register(server) -> int:
             duration: How long the drag takes in seconds (default 0.5).
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_drag(from_x, from_y, to_x, to_y, duration=duration),
                 timeout=5.0,
             )
@@ -879,7 +981,7 @@ def register(server) -> int:
             y: Vertical pixel coordinate.
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_hover(x, y),
                 timeout=3.0,
             )
@@ -903,7 +1005,7 @@ def register(server) -> int:
             text: The text to paste.
         """
         try:
-            result = with_timeout(
+            with_timeout(
                 lambda: do_paste_text(text),
                 timeout=5.0,
             )

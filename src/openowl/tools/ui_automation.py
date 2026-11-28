@@ -1,6 +1,6 @@
 """UI Automation tools -- find and click elements by name/role.
 
-Uses pywinauto's UIA backend on Windows and AXUIElement on macOS to access
+Uses UIA on Windows, AXUIElement on macOS, and AT-SPI on Linux to access
 the accessibility tree.  Elements are identified by name (text label) and
 role (control type).  Coordinates are always screen-absolute and DPI-aware.
 
@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import sys
 from difflib import SequenceMatcher
-from typing import Optional
 
 from openowl.tools.input_tools import do_click
 
@@ -56,15 +55,15 @@ def _element_to_dict(elem) -> dict:
 
 
 def _do_find_element_darwin(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
 ) -> dict:
     """macOS implementation using AXUIElement."""
     from openowl.owl_platform.darwin_backend import (
-        ax_get_frontmost_app,
-        ax_get_app_for_title,
         ax_find_elements,
+        ax_get_app_for_title,
+        ax_get_frontmost_app,
     )
 
     if window_title:
@@ -83,15 +82,15 @@ def _do_find_element_darwin(
 
 
 def _do_list_elements_darwin(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_depth: int = 5,
-    role: Optional[str] = None,
+    role: str | None = None,
 ) -> dict:
     """macOS implementation using AXUIElement."""
     from openowl.owl_platform.darwin_backend import (
-        ax_get_frontmost_app,
-        ax_get_app_for_title,
         ax_find_elements,
+        ax_get_app_for_title,
+        ax_get_frontmost_app,
     )
 
     if window_title:
@@ -109,9 +108,9 @@ def _do_list_elements_darwin(
 
 
 def do_find_element(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Find UI elements by name and/or role in a window.
@@ -121,48 +120,98 @@ def do_find_element(
     if sys.platform == "darwin":
         return _do_find_element_darwin(name, role, window_title)
 
-    desktop = _get_desktop()
+    if sys.platform.startswith("linux"):
+        from openowl.owl_platform.linux_accessibility import list_elements
 
-    if window_title:
-        window = _find_window(desktop, window_title)
-        if not window:
-            return {"found": False, "elements": [], "error": f"Window '{window_title}' not found"}
-    else:
-        # Use foreground window
-        windows = desktop.windows()
-        window = windows[0] if windows else None
-        if not window:
-            return {"found": False, "elements": [], "error": "No windows found"}
+        result = list_elements(window_title=window_title, max_depth=24, name=name, role=role)
+        return {"found": bool(result["elements"]), **result}
 
     try:
-        descendants = window.descendants()
-    except Exception as e:
-        return {"found": False, "elements": [], "error": str(e)}
+        matches = _windows_matches(name, role, window_title)
+    except Exception as exc:
+        return {"found": False, "elements": [], "error": str(exc)}
+    return {"found": bool(matches), "elements": [data for _, data in matches]}
 
+
+def _windows_matches(name, role, window_title):
+    desktop = _get_desktop()
+    if window_title:
+        window = _find_window(desktop, window_title)
+        if window is None:
+            raise RuntimeError(f"Window '{window_title}' not found")
+    else:
+        windows = desktop.windows(active_only=True)
+        if not windows:
+            raise RuntimeError("No active window found")
+        window = windows[0]
+
+    text = name.casefold() if name else ""
+    kind = role.casefold() if role else ""
     matches = []
-    for elem in descendants:
+    for element in window.descendants():
         try:
-            info = elem.element_info
-            name_match = (name is None) or (name.lower() in (info.name or "").lower())
-            role_match = (role is None) or (role.lower() == (info.control_type or "").lower())
-            if name_match and role_match:
-                d = _element_to_dict(elem)
-                if d:
-                    matches.append(d)
+            info = element.element_info
+            if text in (info.name or "").casefold() and (
+                not kind or kind == (info.control_type or "").casefold()
+            ):
+                data = _element_to_dict(element)
+                if data:
+                    matches.append((element, data))
         except Exception:
             continue
+    if text:
+        matches.sort(key=lambda match: match[1]["name"].casefold() != text)
+    return matches
 
+
+def _windows_activate(name, role, window_title, index):
+    from pywinauto.uia_defines import NoPatternInterfaceError
+
+    try:
+        matches = _windows_matches(name, role, window_title)
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
     if not matches:
-        return {"found": False, "elements": []}
+        return None
+    if index >= len(matches):
+        return {"success": False, "error": "Element index is outside the matching results."}
+    wrapper, element = matches[index]
+    try:
+        if not wrapper.is_enabled() or not wrapper.is_visible():
+            return {"success": False, "error": "The matching UI control is hidden or disabled."}
+        control_type = element["role"].casefold()
+        if control_type == "edit":
+            wrapper.set_focus()
+            action = "focus"
+        elif control_type in {"tabitem", "listitem", "radiobutton"}:
+            wrapper.select()
+            action = "select"
+        else:
+            wrapper.iface_invoke.Invoke()
+            action = "invoke"
+    except NoPatternInterfaceError:
+        if window_title:
+            desktop = _get_desktop()
+            active = desktop.windows(active_only=True)
+            target = _find_window(desktop, window_title)
+            if not active or target is None or target.handle != active[0].handle:
+                return {"success": False, "error": "Focus the target window before a coordinate click."}
+        return _click_and_report(element, method="accessibility")
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
 
-    return {"found": True, "elements": matches}
+    outcome = {"success": True, "element": element, "method": "uia", "native_action": action}
+    focus = do_get_focused_element()
+    if focus.get("found"):
+        outcome["focused_element"] = focus["element"]
+    return outcome
 
 
 def _fuzzy_find_nearest(
-    name: Optional[str],
-    role: Optional[str],
-    window_title: Optional[str],
-) -> Optional[dict]:
+    name: str | None,
+    role: str | None,
+    window_title: str | None,
+) -> dict | None:
     """Find the nearest element by fuzzy name match or role proximity.
 
     Returns dict with 'element', 'confidence', 'match_method' or None.
@@ -214,7 +263,11 @@ def _click_and_report(elem: dict, method: str, name: str = "",
     """
     center_x = elem["x"] + elem["width"] // 2
     center_y = elem["y"] + elem["height"] // 2
+    if elem["width"] <= 0 or elem["height"] <= 0:
+        return {"success": False, "error": "The element has no visible screen area."}
     click_result = do_click(center_x, center_y)
+    if click_result.get("success") is False:
+        return click_result
 
     out = {
         "success": True,
@@ -233,9 +286,28 @@ def _click_and_report(elem: dict, method: str, name: str = "",
 
 
 def do_click_element(
-    name: Optional[str] = None,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
+    index: int = 0,
+) -> dict:
+    """Click an element (see _click_element_cascade) and outline what was hit."""
+    result = _click_element_cascade(name, role, window_title, index)
+    elem = result.get("element") if result.get("success") else None
+    if elem and all(k in elem for k in ("x", "y", "width", "height")):
+        try:
+            from openowl.tools import cursor_overlay
+            cursor_overlay.box(elem["x"], elem["y"], elem["width"], elem["height"],
+                               str(elem.get("name") or name or "")[:40])
+        except Exception:
+            pass
+    return result
+
+
+def _click_element_cascade(
+    name: str | None = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Find an element and click its center. Uses a 3-tier cascade:
@@ -247,11 +319,25 @@ def do_click_element(
     Always reports the focused element after clicking so the caller
     can verify the right field received focus.
     """
-    # --- Tier 1: Accessibility exact match ---
-    result = do_find_element(name=name, role=role, window_title=window_title)
-    if result["found"]:
-        idx = min(index, len(result["elements"]) - 1)
-        return _click_and_report(result["elements"][idx], method="accessibility")
+    if not name and not role:
+        return {"success": False, "error": "Specify a name or role to activate an element."}
+    if index < 0:
+        return {"success": False, "error": "Element index cannot be negative."}
+    if sys.platform.startswith("linux"):
+        from openowl.owl_platform.linux_accessibility import activate_element
+
+        return activate_element(name, role, window_title, index)
+
+    if sys.platform == "win32":
+        result = _windows_activate(name, role, window_title, index)
+        if result is not None:
+            return result
+    else:
+        result = do_find_element(name=name, role=role, window_title=window_title)
+        if result["found"]:
+            if index >= len(result["elements"]):
+                return {"success": False, "error": "Element index is outside the matching results."}
+            return _click_and_report(result["elements"][index], method="accessibility")
 
     # --- Tier 2: Accessibility fuzzy match ---
     nearest = _fuzzy_find_nearest(name=name, role=role, window_title=window_title)
@@ -317,9 +403,9 @@ def do_click_element(
 
 
 def do_list_elements(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_depth: int = 5,
-    role: Optional[str] = None,
+    role: str | None = None,
 ) -> dict:
     """List accessible elements in a window.
 
@@ -329,6 +415,11 @@ def do_list_elements(
     if sys.platform == "darwin":
         return _do_list_elements_darwin(window_title, max_depth, role)
 
+    if sys.platform.startswith("linux"):
+        from openowl.owl_platform.linux_accessibility import list_elements
+
+        return list_elements(window_title=window_title, max_depth=24 if role else max_depth, role=role)
+
     desktop = _get_desktop()
 
     if window_title:
@@ -336,7 +427,7 @@ def do_list_elements(
         if not window:
             return {"elements": [], "error": f"Window '{window_title}' not found"}
     else:
-        windows = desktop.windows()
+        windows = desktop.windows(active_only=True)
         window = windows[0] if windows else None
         if not window:
             return {"elements": [], "error": "No windows found"}
@@ -372,10 +463,21 @@ def do_get_focused_element() -> dict:
         from openowl.owl_platform.darwin_backend import ax_get_focused_element
         return ax_get_focused_element()
 
+    if sys.platform.startswith("linux"):
+        from openowl.owl_platform.linux_accessibility import list_elements
+
+        result = list_elements(max_depth=24, focused=True)
+        if result["elements"]:
+            return {"found": True, "element": result["elements"][0]}
+        return {"found": False, "error": result.get("error", "No accessible element has focus.")}
+
     try:
-        desktop = _get_desktop()
-        focused = desktop.get_focus()
-        elem = _element_to_dict(focused)
+        from pywinauto.controls.uiawrapper import UIAWrapper
+        from pywinauto.uia_defines import IUIA
+        from pywinauto.uia_element_info import UIAElementInfo
+
+        focused = IUIA().iuia.GetFocusedElement()
+        elem = _element_to_dict(UIAWrapper(UIAElementInfo(focused)))
         if elem:
             return {"found": True, "element": elem}
         return {"found": False, "error": "Focused element has no accessible info"}
@@ -385,8 +487,8 @@ def do_get_focused_element() -> dict:
 
 def do_smart_find(
     name: str,
-    role: Optional[str] = None,
-    window_title: Optional[str] = None,
+    role: str | None = None,
+    window_title: str | None = None,
     index: int = 0,
 ) -> dict:
     """Resilient element discovery: UIA first, then OCR fallback.
@@ -397,7 +499,8 @@ def do_smart_find(
     try:
         uia_result = do_find_element(name=name, role=role, window_title=window_title, index=index)
         if uia_result.get("found") and uia_result["elements"]:
-            return {"found": True, "method": "uia", "elements": uia_result["elements"]}
+            backend = {"win32": "uia", "darwin": "ax"}.get(sys.platform, "at-spi")
+            return {"found": True, "method": backend, "elements": uia_result["elements"]}
     except Exception:
         pass  # UIA failed — fall through to OCR
 
@@ -440,7 +543,7 @@ def do_smart_find(
 
 
 def do_ui_fingerprint(
-    window_title: Optional[str] = None,
+    window_title: str | None = None,
     max_elements: int = 20,
 ) -> dict:
     """Compute a lightweight fingerprint of the current UI layout.
@@ -471,8 +574,10 @@ def do_ui_fingerprint(
 def register(server) -> int:
     """Register find_element, click_element, list_elements, get_focused_element, smart_find, ui_fingerprint tools."""
     import base64 as _b64
+
     from mcp.server.fastmcp import Image as McpImage
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def find_element(
@@ -534,7 +639,8 @@ def register(server) -> int:
           3. OCR text detection — finds visible text in web apps (Gmail, Slack, etc.)
 
         ALWAYS prefer this over click(x,y) for buttons, fields, links, menu items.
-        Reports which element received focus after clicking — verify before typing.
+        Linux and Windows prefer native accessibility actions. Verify focus before typing.
+        Windows and macOS report focus after clicking — verify before typing.
 
         Parameters:
             name: Text label to search for (partial, case-insensitive). E.g. "Subject", "Compose", "Send".
@@ -550,24 +656,24 @@ def register(server) -> int:
                     window_title=window_title or None,
                     index=index,
                 ),
-                timeout=15.0,
+                timeout=30.0,
             )
         except ActionTimeoutError:
-            return f"Timed out after 15s trying to click '{name}'. Both accessibility and OCR searches exceeded time limit."
+            return [f"Timed out after 30s trying to click {name!r}."]
         if not result["success"]:
-            return (
+            return [
                 f"Failed: {result['error']}\n"
                 f"💡 Try: keyboard navigation (Tab to move between fields, Enter to submit), "
                 f"or screenshot + click(x,y) as last resort."
-            )
+            ]
 
         elem = result["element"]
         method = result.get("method", "unknown")
-        msg = (
-            f"Clicked {elem['role']} \"{elem['name']}\" at "
-            f"({result['clicked_at']['x']}, {result['clicked_at']['y']}) "
-            f"via {method}."
-        )
+        if "native_action" in result:
+            msg = f"Performed {result['native_action']} on {elem['role']} {elem['name']!r} via {method}."
+        else:
+            point = result["clicked_at"]
+            msg = f"Clicked {elem['role']} {elem['name']!r} at ({point['x']}, {point['y']}) via {method}."
         if result.get("fallback"):
             msg += f"\n{result['note']}"
         if result.get("navigation_warning"):
@@ -593,7 +699,7 @@ def register(server) -> int:
                 msg,
             ]
 
-        return msg
+        return [msg]
 
     @server.tool()
     def list_elements(

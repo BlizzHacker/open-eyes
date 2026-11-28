@@ -10,7 +10,6 @@ Provides:
 import base64
 import io
 import time
-from typing import Optional
 
 import mss
 from PIL import Image, ImageChops, ImageStat
@@ -18,11 +17,10 @@ from PIL import Image, ImageChops, ImageStat
 from openowl.screenshot_manager import ScreenshotManager
 
 # Lazy-initialised mss instance (reused across calls).
-_sct: Optional[mss.mss] = None
 
 # The screenshot manager is injected at import time from server.py.
 # For tests, callers can mock this attribute directly.
-screenshot_manager: Optional[ScreenshotManager] = None
+screenshot_manager: ScreenshotManager | None = None
 
 # Max width for screenshots sent to Claude. Images wider than this are
 # downscaled proportionally.  1280px is the sweet spot: all UI text,
@@ -40,7 +38,7 @@ _last_screenshot_scale: float = 1.0
 # ------------------------------------------------------------------
 
 # Cached DPI scale (queried once at first use)
-_dpi_scale: Optional[float] = None
+_dpi_scale: float | None = None
 
 
 def _query_dpi() -> float:
@@ -70,7 +68,7 @@ def get_screenshot_scale() -> float:
     return _last_screenshot_scale
 
 
-def physical_to_logical(x: int, y: int, scale: Optional[float] = None) -> tuple[int, int]:
+def physical_to_logical(x: int, y: int, scale: float | None = None) -> tuple[int, int]:
     """Convert physical (screenshot) pixels to logical (input) pixels."""
     if scale is None:
         scale = get_dpi_scale()
@@ -79,7 +77,7 @@ def physical_to_logical(x: int, y: int, scale: Optional[float] = None) -> tuple[
     return (int(x / scale), int(y / scale))
 
 
-def logical_to_physical(x: int, y: int, scale: Optional[float] = None) -> tuple[int, int]:
+def logical_to_physical(x: int, y: int, scale: float | None = None) -> tuple[int, int]:
     """Convert logical (input) pixels to physical (screenshot) pixels."""
     if scale is None:
         scale = get_dpi_scale()
@@ -93,11 +91,11 @@ def logical_to_physical(x: int, y: int, scale: Optional[float] = None) -> tuple[
 # ------------------------------------------------------------------
 
 def _build_region(
-    x: Optional[int],
-    y: Optional[int],
-    w: Optional[int],
-    h: Optional[int],
-) -> Optional[dict]:
+    x: int | None,
+    y: int | None,
+    w: int | None,
+    h: int | None,
+) -> dict | None:
     """Build a region dict from individual x/y/w/h params.
 
     Returns None if any parameter is None.
@@ -130,11 +128,48 @@ def crop_region(img: Image.Image, region: dict) -> Image.Image:
     return img.crop((x, y, x + w, y + h))
 
 
+MSS_ATTEMPTS = 2
+
+
+def _grab_monitor(monitor_index: int) -> Image.Image:
+    """Grab one monitor as an RGB PIL image.
+
+    mss can fail with ``BitBlt`` inside a long-lived MCP server (worker-thread
+    GDI state, secure-desktop switches, memory pressure) while a fresh process
+    captures fine. Retry once with a new mss context, then fall back to Pillow's
+    independent ImageGrab path so a capture hiccup never blocks the caller.
+    """
+    last_error: Exception | None = None
+    geometry = None
+    for _ in range(MSS_ATTEMPTS):
+        try:
+            with mss.mss() as capture:
+                geometry = capture.monitors[monitor_index]
+                shot = capture.grab(geometry)
+            return Image.frombytes("RGB", shot.size, shot.rgb)
+        except mss.exception.ScreenShotError as exc:
+            last_error = exc
+            time.sleep(0.05)
+    try:
+        from PIL import ImageGrab
+        if geometry is None:
+            return ImageGrab.grab(all_screens=True).convert("RGB")
+        left, top = geometry["left"], geometry["top"]
+        bbox = (left, top, left + geometry["width"], top + geometry["height"])
+        return ImageGrab.grab(bbox=bbox, all_screens=True).convert("RGB")
+    except Exception as fallback_error:  # pragma: no cover - platform specific
+        raise RuntimeError(
+            f"screen capture failed (mss: {last_error}; ImageGrab: {fallback_error})"
+        ) from fallback_error
+
+
 def capture_screenshot(
-    monitor_index: Optional[int] = None,
-    region: Optional[dict] = None,
+    monitor_index: int | None = None,
+    region: dict | None = None,
+    *,
+    persist: bool = True,
 ) -> dict:
-    """Capture the screen (or a region) and return metadata + base64 PNG.
+    """Capture the screen (or a region) and return metadata and a base64 JPEG.
 
     Parameters
     ----------
@@ -149,25 +184,9 @@ def capture_screenshot(
     dict
         ``{"image": str, "width": int, "height": int, "path": str}``
     """
-    global _sct
-
-    if _sct is None:
-        _sct = mss.mss()
-
     if monitor_index is None:
         monitor_index = 1
-
-    try:
-        monitor = _sct.monitors[monitor_index]
-        shot = _sct.grab(monitor)
-    except Exception:
-        # Stale DC handle (e.g. after MCP reconnect) — recreate
-        _sct = mss.mss()
-        monitor = _sct.monitors[monitor_index]
-        shot = _sct.grab(monitor)
-
-    # Convert mss screenshot to PIL Image
-    img = Image.frombytes("RGB", shot.size, shot.rgb)
+    img = _grab_monitor(monitor_index)
 
     # Optionally crop
     if region is not None:
@@ -188,17 +207,18 @@ def capture_screenshot(
     png_bytes = buf.getvalue()  # name kept for compat
 
     # Save to disk via the screenshot manager
-    path = screenshot_manager.save(png_bytes)
+    path = screenshot_manager.save(png_bytes) if persist else None
 
     # Base64 encode for MCP transport
     b64 = base64.b64encode(png_bytes).decode("ascii")
 
     # Track scale factor for auto-scaling in click()
+    # Only full-monitor captures define click space: a region capture is
+    # unscaled, and letting it reset the factor made the next click land
+    # at 1:1 coordinates (in the wrong window).
     global _last_screenshot_scale
-    if img.width != original_width:
+    if persist and region is None:
         _last_screenshot_scale = original_width / img.width
-    else:
-        _last_screenshot_scale = 1.0
 
     return {
         "image": b64,
@@ -215,8 +235,8 @@ def wait_for_change(
     timeout: float = 5.0,
     threshold: float = 0.01,
     poll_interval: float = 0.5,
-    region: Optional[dict] = None,
-    monitor_index: Optional[int] = None,
+    region: dict | None = None,
+    monitor_index: int | None = None,
 ) -> dict:
     """Poll the screen until it changes or *timeout* elapses.
 
@@ -286,17 +306,11 @@ def get_screen_size() -> list:
 
     Index 0 is the combined virtual screen; 1+ are individual monitors.
     """
-    global _sct
-    if _sct is None:
-        _sct = mss.mss()
-
-    try:
-        _ = _sct.monitors  # probe for stale handle
-    except Exception:
-        _sct = mss.mss()
+    with mss.mss() as capture:
+        screen_geometry = capture.monitors
 
     monitors = []
-    for i, mon in enumerate(_sct.monitors):
+    for i, mon in enumerate(screen_geometry):
         monitors.append({
             "index": i,
             "x": mon["left"],
@@ -315,8 +329,8 @@ def get_screen_size() -> list:
 def annotate_image(
     img: Image.Image,
     grid: bool = True,
-    mouse_pos: Optional[tuple[int, int]] = None,
-    elements: Optional[list[dict]] = None,
+    mouse_pos: tuple[int, int] | None = None,
+    elements: list[dict] | None = None,
     grid_spacing: int = 500,
     scale: float = 1.0,
 ) -> Image.Image:
@@ -339,7 +353,7 @@ def annotate_image(
 
     try:
         font = ImageFont.truetype("arial.ttf", 14)
-    except (IOError, OSError):
+    except OSError:
         font = ImageFont.load_default()
 
     w, h = img.size
@@ -448,7 +462,7 @@ def register(server) -> int:
     """
     from mcp.server.fastmcp import Image as McpImage
 
-    from openowl.tools.safety import with_timeout, ActionTimeoutError
+    from openowl.tools.safety import ActionTimeoutError, with_timeout
 
     @server.tool()
     def screenshot(
@@ -471,7 +485,8 @@ def register(server) -> int:
             from openowl.tools.target_window import ensure_focus, get_target
             if get_target():
                 ensure_focus()
-                import time; time.sleep(0.3)
+                import time
+                time.sleep(0.3)
         except Exception:
             pass
         region = _build_region(region_x, region_y, region_w, region_h)
@@ -490,8 +505,8 @@ def register(server) -> int:
             raw_img = Image.open(io.BytesIO(base64.b64decode(result["image"])))
             mouse_pos = None
             try:
-                import pyautogui
-                pos = pyautogui.position()
+                from openowl.tools.lean_pyautogui import load_pyautogui
+                pos = load_pyautogui().position()
                 mouse_pos = (pos[0], pos[1])
             except Exception:
                 pass
@@ -521,8 +536,8 @@ def register(server) -> int:
             useful = [e for e in elements if e.get("name", "").strip()]
             if len(useful) < 3:
                 try:
-                    from openowl.tools.visual_detect import detect_ui_regions, format_regions_text
                     from openowl.tools.target_window import get_target
+                    from openowl.tools.visual_detect import detect_ui_regions, format_regions_text
 
                     # Crop to target window bounds to avoid terminal bleed-through
                     detect_img = raw_img
@@ -574,7 +589,7 @@ def register(server) -> int:
         # --- OCR text overlay (always-on for non-annotated screenshots) ---
         ocr_text = ""
         try:
-            from openowl.tools.ocr import _run_ocr_parallel, _build_phrases, _deduplicate_words
+            from openowl.tools.ocr import _build_phrases, _deduplicate_words, _run_ocr_parallel
             # Run normal + inverted OCR in parallel (saves ~0.5-1s)
             raw_words, inv_words = _run_ocr_parallel(result["path"])
             if inv_words:
