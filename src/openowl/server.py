@@ -126,6 +126,7 @@ def _register_desktop(mcp: FastMCP) -> None:
         desktop,
         framework_detect,
         input_tools,
+        live,
         manage,
         ocr,
         screenshot,
@@ -145,7 +146,7 @@ def _register_desktop(mcp: FastMCP) -> None:
 
     for module in (
         screenshot, input_tools, windows, manage, uac, desktop, ui_automation,
-        ocr, batch, framework_detect, target_window, visual_diff, watcher, workflow,
+        ocr, batch, framework_detect, target_window, visual_diff, watcher, workflow, live,
     ):
         module.register(mcp)
 
@@ -185,6 +186,7 @@ usage: open-eyes [command]
   serve-http        run token-protected Streamable HTTP (optional --idle-timeout SECONDS)
   doctor            check the ops config, SSH hosts, Proxmox and services
   init-config       write an example ops config to the default location
+  local-agent       control one authorized Windows window with a local vision model
   version           print the version
 
 Environment: OPEN_EYES_PROFILES (all, ops, desktop, system, remote, proxmox,
@@ -206,6 +208,11 @@ def main() -> None:
     if command == "doctor":
         from openowl.ops.doctor import run_doctor
         sys.exit(run_doctor())
+    if command == "local-agent":
+        from openowl.local_agent import main as local_main
+        del sys.argv[1]
+        local_main()
+        return
     if command == "init-config":
         from openowl.ops.doctor import run_init_config
         sys.exit(run_init_config(force="--force" in sys.argv[2:]))

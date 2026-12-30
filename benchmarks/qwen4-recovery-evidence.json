@@ -1,0 +1,402 @@
+{
+  "date": "2026-12-30",
+  "model": "qwen4-35b-a3b",
+  "code_tests": {
+    "passed": 171,
+    "skipped": 5,
+    "subtests_passed": 12
+  },
+  "runs": [
+    {
+      "name": "Guarded hybrid",
+      "results": {
+        "runner": "Qwen4-OpenEyes-Guarded",
+        "completed": 9,
+        "attempted": 10,
+        "task_timeout_s": 60,
+        "tasks": [
+          {
+            "task": 1,
+            "name": "Visual target",
+            "success": true,
+            "elapsed_s": 16.833,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 2,
+            "name": "Text entry",
+            "success": true,
+            "elapsed_s": 16.212,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 3,
+            "name": "Dropdown",
+            "success": true,
+            "elapsed_s": 33.429,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 4,
+            "name": "Checkboxes",
+            "success": true,
+            "elapsed_s": 11.841,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 5,
+            "name": "Radio choice",
+            "success": true,
+            "elapsed_s": 7.949,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 6,
+            "name": "Numeric input",
+            "success": true,
+            "elapsed_s": 36.192,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 7,
+            "name": "List selection",
+            "success": true,
+            "elapsed_s": 8.332,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 8,
+            "name": "Ordering",
+            "success": true,
+            "elapsed_s": 14.946,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 9,
+            "name": "Dynamic sequence",
+            "success": true,
+            "elapsed_s": 26.017,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 10,
+            "name": "Multi-field form",
+            "success": false,
+            "elapsed_s": 60.001,
+            "failed_checks": 0,
+            "timed_out": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "Geometry-aware popup",
+      "results": {
+        "runner": "Qwen4-OpenEyes-Verified",
+        "completed": 9,
+        "attempted": 10,
+        "task_timeout_s": 60,
+        "single_task": null,
+        "tasks": [
+          {
+            "task": 1,
+            "name": "Visual target",
+            "success": true,
+            "elapsed_s": 20.925,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 2,
+            "name": "Text entry",
+            "success": true,
+            "elapsed_s": 16.045,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 3,
+            "name": "Dropdown",
+            "success": true,
+            "elapsed_s": 12.46,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 4,
+            "name": "Checkboxes",
+            "success": true,
+            "elapsed_s": 12.041,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 5,
+            "name": "Radio choice",
+            "success": true,
+            "elapsed_s": 8.21,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 6,
+            "name": "Numeric input",
+            "success": false,
+            "elapsed_s": 60.0,
+            "failed_checks": 0,
+            "timed_out": true
+          },
+          {
+            "task": 7,
+            "name": "List selection",
+            "success": true,
+            "elapsed_s": 9.147,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 8,
+            "name": "Ordering",
+            "success": true,
+            "elapsed_s": 15.076,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 9,
+            "name": "Dynamic sequence",
+            "success": true,
+            "elapsed_s": 26.0,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 10,
+            "name": "Multi-field form",
+            "success": true,
+            "elapsed_s": 39.674,
+            "failed_checks": 0,
+            "timed_out": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "Single-task numeric diagnostic",
+      "results": {
+        "runner": "Qwen4-OpenEyes-Fill-Diagnostic",
+        "completed": 1,
+        "attempted": 1,
+        "task_timeout_s": 60,
+        "single_task": 6,
+        "tasks": [
+          {
+            "task": 6,
+            "name": "Numeric input",
+            "success": true,
+            "elapsed_s": 7.278,
+            "failed_checks": 0,
+            "timed_out": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "Field-fill interrupted",
+      "status": "control stopped after task 7",
+      "results": {
+        "runner": "Qwen4-OpenEyes-v5",
+        "completed": 7,
+        "attempted": 7,
+        "task_timeout_s": 60,
+        "single_task": null,
+        "tasks": [
+          {
+            "task": 1,
+            "name": "Visual target",
+            "success": true,
+            "elapsed_s": 17.237,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 2,
+            "name": "Text entry",
+            "success": true,
+            "elapsed_s": 9.314,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 3,
+            "name": "Dropdown",
+            "success": true,
+            "elapsed_s": 13.21,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 4,
+            "name": "Checkboxes",
+            "success": true,
+            "elapsed_s": 12.424,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 5,
+            "name": "Radio choice",
+            "success": true,
+            "elapsed_s": 8.353,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 6,
+            "name": "Numeric input",
+            "success": true,
+            "elapsed_s": 7.636,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 7,
+            "name": "List selection",
+            "success": true,
+            "elapsed_s": 8.576,
+            "failed_checks": 0,
+            "timed_out": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "Minor-cursor interruption stress test",
+      "status": "finished",
+      "results": {
+        "runner": "Qwen4-OpenEyes-v6",
+        "completed": 10,
+        "attempted": 10,
+        "task_timeout_s": 60,
+        "single_task": null,
+        "tasks": [
+          {
+            "task": 1,
+            "name": "Visual target",
+            "success": true,
+            "elapsed_s": 25.809,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 2,
+            "name": "Text entry",
+            "success": true,
+            "elapsed_s": 9.344,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 3,
+            "name": "Dropdown",
+            "success": true,
+            "elapsed_s": 17.609,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 4,
+            "name": "Checkboxes",
+            "success": true,
+            "elapsed_s": 12.079,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 5,
+            "name": "Radio choice",
+            "success": true,
+            "elapsed_s": 8.115,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 6,
+            "name": "Numeric input",
+            "success": true,
+            "elapsed_s": 7.742,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 7,
+            "name": "List selection",
+            "success": true,
+            "elapsed_s": 8.795,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 8,
+            "name": "Ordering",
+            "success": true,
+            "elapsed_s": 15.918,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 9,
+            "name": "Dynamic sequence",
+            "success": true,
+            "elapsed_s": 22.894,
+            "failed_checks": 0,
+            "timed_out": false
+          },
+          {
+            "task": 10,
+            "name": "Multi-field form",
+            "success": true,
+            "elapsed_s": 36.177,
+            "failed_checks": 0,
+            "timed_out": false
+          }
+        ]
+      },
+      "session_end": {
+        "steps": 38,
+        "elapsed_s": 169.08,
+        "stopped": "local stop requested"
+      },
+      "intervention": {
+        "cursor_relative_dx": 12,
+        "cursor_relative_dy": 3,
+        "clicks": 0,
+        "key_inputs": 0
+      },
+      "interruption_events": [
+        {
+          "paused": "Cursor moved during inference",
+          "interruptions": 1
+        },
+        {
+          "resumed": true
+        }
+      ]
+    }
+  ],
+  "skydive": null,
+  "limitations": [
+    "Custom GUI benchmark, not a general computer-use benchmark",
+    "Stress test intentionally includes a 12-pixel cursor displacement; not a clean paired comparison",
+    "No independently measured Skydive score is available"
+  ]
+}

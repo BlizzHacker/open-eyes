@@ -52,3 +52,9 @@ ruff check .
 Open Eyes is a Move Weight rebrand and continuation of [OpenOwl](https://github.com/mihir-kanzariya/openowl), created by Mihir Kanzariya under Apache-2.0. Original copyright and notices remain in [LICENSE](LICENSE) and [NOTICE](NOTICE). This repository preserves that attribution.
 
 See [Desktop and remote control](docs/DESKTOP-CONTROL.md) for supported sessions, low-memory operation, and SSH-tunneled desktop connections.
+
+## Realtime desktop comparison
+
+See [the Skydive comparison, evidence and reproducible benchmark](docs/SKYDIVE-COMPARISON.md) for the leased live-frame observation tools, cancellable batches, and measured limitations.
+
+For a local multimodal model controller and ten independently scored GUI tasks, see [Qwen4 vs Skydive](docs/QWEN4-HEAD-TO-HEAD.md).
